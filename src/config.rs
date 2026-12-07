@@ -19,6 +19,8 @@ pub struct AppConfig {
     pub default_scale: String,
     pub grayscale_bw: bool,
     pub auto_save_settings: bool,
+    pub default_binding: String,
+    pub binding_enabled: bool,
 }
 
 impl Default for AppConfig {
@@ -36,6 +38,8 @@ impl Default for AppConfig {
             default_scale: "Fit to Page".into(),
             grayscale_bw: true,
             auto_save_settings: true,
+            default_binding: "None".into(),
+            binding_enabled: false,
         }
     }
 }
