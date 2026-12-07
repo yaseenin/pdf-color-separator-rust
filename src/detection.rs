@@ -1,6 +1,8 @@
 use image::RgbImage;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DetectionSettings {
     pub saturation_threshold: f32,
     pub pixel_ratio_threshold: f32,
