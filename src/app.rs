@@ -35,6 +35,8 @@ pub struct PdfSplitterApp {
     pricing: PricingSettings,
     config: AppConfig,
     binding_type: String,
+    zoom_level: String,
+    view_mode: String,
     status: String,
     error: Option<String>,
 }
@@ -57,6 +59,8 @@ impl Default for PdfSplitterApp {
             detection: config.detection,
             pricing: config.pricing.clone(),
             binding_type: config.default_binding.clone(),
+            zoom_level: config.zoom_level.clone(),
+            view_mode: config.view_mode.clone(),
             config,
             status: "Open a PDF to begin.".into(),
             error: None,
@@ -112,6 +116,8 @@ impl PdfSplitterApp {
         self.config.detection = self.detection;
         self.config.pricing = self.pricing.clone();
         self.config.default_binding = self.binding_type.clone();
+        self.config.zoom_level = self.zoom_level.clone();
+        self.config.view_mode = self.view_mode.clone();
         if let Err(err) = self.config.save() {
             self.error = Some(format!("Could not save settings: {err:#}"));
         }
@@ -348,75 +354,94 @@ impl PdfSplitterApp {
         color: bool,
         deleted: &HashSet<usize>,
         preview_page: &mut Option<usize>,
+        zoom_level: &str,
+        view_mode: &str,
     ) {
         let title = if color { "COLOR PAGES" } else { "BLACK & WHITE PAGES" };
-        let count = pages.iter().filter(|p| p.is_color == color && !deleted.contains(&p.source_index)).count();
+        let visible: Vec<&PageInfo> = pages.iter()
+            .filter(|page| page.is_color == color && !deleted.contains(&page.source_index))
+            .collect();
+        let count = visible.len();
+        let (thumb_width, thumb_height, grid_columns) = match zoom_level {
+            "XS" => (45.0, 60.0, 4),
+            "S" => (60.0, 80.0, 3),
+            "L" => (100.0, 132.0, 2),
+            "XL" => (130.0, 172.0, 2),
+            _ => (75.0, 100.0, 3),
+        };
+        let columns = if view_mode == "List" { 1 } else { grid_columns };
+
         ui.group(|ui| {
             ui.horizontal(|ui| {
                 ui.heading(title);
                 ui.label(format!("({count})"));
             });
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                for page in pages.iter().filter(|p| p.is_color == color && !deleted.contains(&p.source_index)) {
-                    let texture = textures.entry(page.source_index).or_insert_with(|| {
-                        let image = egui::ColorImage::from_rgba_unmultiplied(
-                            [page.thumbnail_width, page.thumbnail_height],
-                            &page.thumbnail_rgba,
-                        );
-                        ctx.load_texture(
-                            format!("page-{}", page.source_index),
-                            image,
-                            egui::TextureOptions::LINEAR,
-                        )
-                    });
+                egui::Grid::new(("page-grid", color))
+                    .num_columns(columns)
+                    .spacing([10.0, 8.0])
+                    .show(ui, |ui| {
+                        for (position, page) in visible.iter().enumerate() {
+                            let texture = textures.entry(page.source_index).or_insert_with(|| {
+                                let image = egui::ColorImage::from_rgba_unmultiplied(
+                                    [page.thumbnail_width, page.thumbnail_height],
+                                    &page.thumbnail_rgba,
+                                );
+                                ctx.load_texture(
+                                    format!("page-{}", page.source_index),
+                                    image,
+                                    egui::TextureOptions::LINEAR,
+                                )
+                            });
 
-                    ui.horizontal(|ui| {
-                        let image_response = ui.add(
-                            egui::Image::new((texture.id(), egui::vec2(82.0, 110.0)))
-                                .sense(egui::Sense::click()),
-                        );
-                        let text_response = ui.selectable_label(
-                            selected.contains(&page.source_index),
-                            format!(
-                                "Page {}\nColor: {:.1}%\nInk: {:.1}%{}{}",
-                                page.source_index + 1,
-                                page.color_percent,
-                                page.ink_percent,
-                                if page.manually_classified { "\nManual" } else { "" },
-                                if page.rotation_degrees != 0 { "\nRotated" } else { "" },
-                            ),
-                        );
-                        if image_response.double_clicked() || text_response.double_clicked() {
-                            *preview_page = Some(page.source_index);
-                        } else if image_response.clicked() || text_response.clicked() {
-                            let (ctrl, shift) = ctx.input(|input| (input.modifiers.ctrl, input.modifiers.shift));
-                            if shift {
-                                let anchor = (*last_selected).unwrap_or(page.source_index);
-                                let start = anchor.min(page.source_index);
-                                let end = anchor.max(page.source_index);
-                                for candidate in pages.iter().filter(|candidate| {
-                                    candidate.is_color == color
-                                        && !deleted.contains(&candidate.source_index)
-                                        && (start..=end).contains(&candidate.source_index)
-                                }) {
-                                    selected.insert(candidate.source_index);
+                            ui.vertical(|ui| {
+                                let image_response = ui.add(
+                                    egui::Image::new((texture.id(), egui::vec2(thumb_width, thumb_height)))
+                                        .sense(egui::Sense::click()),
+                                );
+                                let text_response = ui.selectable_label(
+                                    selected.contains(&page.source_index),
+                                    format!(
+                                        "Page {}\nC:{:.1}% I:{:.1}%{}{}",
+                                        page.source_index + 1,
+                                        page.color_percent,
+                                        page.ink_percent,
+                                        if page.manually_classified { " Manual" } else { "" },
+                                        if page.rotation_degrees != 0 { " Rotated" } else { "" },
+                                    ),
+                                );
+                                if image_response.double_clicked() || text_response.double_clicked() {
+                                    *preview_page = Some(page.source_index);
+                                } else if image_response.clicked() || text_response.clicked() {
+                                    let (ctrl, shift) = ctx.input(|input| (input.modifiers.ctrl, input.modifiers.shift));
+                                    if shift {
+                                        let anchor = (*last_selected).unwrap_or(page.source_index);
+                                        let start = anchor.min(page.source_index);
+                                        let end = anchor.max(page.source_index);
+                                        for candidate in visible.iter().filter(|candidate| {
+                                            (start..=end).contains(&candidate.source_index)
+                                        }) {
+                                            selected.insert(candidate.source_index);
+                                        }
+                                    } else if ctrl {
+                                        if !selected.insert(page.source_index) {
+                                            selected.remove(&page.source_index);
+                                        }
+                                    } else {
+                                        selected.clear();
+                                        selected.insert(page.source_index);
+                                    }
+                                    *last_selected = Some(page.source_index);
                                 }
-                            } else if ctrl {
-                                if !selected.insert(page.source_index) {
-                                    selected.remove(&page.source_index);
-                                }
-                            } else {
-                                selected.clear();
-                                selected.insert(page.source_index);
+                            });
+                            if (position + 1) % columns == 0 {
+                                ui.end_row();
                             }
-                            *last_selected = Some(page.source_index);
+                        }
+                        if count == 0 {
+                            ui.label("No pages in this panel.");
                         }
                     });
-                    ui.separator();
-                }
-                if count == 0 {
-                    ui.label("No pages in this panel.");
-                }
             });
         });
     }
@@ -556,6 +581,19 @@ impl eframe::App for PdfSplitterApp {
                 if ui.button("Save Both").clicked() {
                     self.save_both();
                 }
+                egui::ComboBox::from_label("View")
+                    .selected_text(&self.view_mode)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.view_mode, "Grid".into(), "Grid");
+                        ui.selectable_value(&mut self.view_mode, "List".into(), "List");
+                    });
+                egui::ComboBox::from_label("Zoom")
+                    .selected_text(&self.zoom_level)
+                    .show_ui(ui, |ui| {
+                        for level in ["XS", "S", "M", "L", "XL"] {
+                            ui.selectable_value(&mut self.zoom_level, level.into(), level);
+                        }
+                    });
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Detection preset:");
@@ -651,10 +689,10 @@ impl eframe::App for PdfSplitterApp {
             ui.separator();
             ui.columns(2, |columns| {
                 Self::render_page_panel(
-                    ctx, &mut columns[0], &self.pages, &mut self.selected, &mut self.last_selected, &mut self.textures, true, &self.deleted, &mut self.preview_page,
+                    ctx, &mut columns[0], &self.pages, &mut self.selected, &mut self.last_selected, &mut self.textures, true, &self.deleted, &mut self.preview_page, &self.zoom_level, &self.view_mode,
                 );
                 Self::render_page_panel(
-                    ctx, &mut columns[1], &self.pages, &mut self.selected, &mut self.last_selected, &mut self.textures, false, &self.deleted, &mut self.preview_page,
+                    ctx, &mut columns[1], &self.pages, &mut self.selected, &mut self.last_selected, &mut self.textures, false, &self.deleted, &mut self.preview_page, &self.zoom_level, &self.view_mode,
                 );
             });
 
@@ -688,6 +726,8 @@ impl Drop for PdfSplitterApp {
         self.config.detection = self.detection;
         self.config.pricing = self.pricing.clone();
         self.config.default_binding = self.binding_type.clone();
+        self.config.zoom_level = self.zoom_level.clone();
+        self.config.view_mode = self.view_mode.clone();
         let _ = self.config.save();
     }
 }
