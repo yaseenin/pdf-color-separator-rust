@@ -89,7 +89,7 @@ impl PdfSplitterApp {
     }
 
     fn save_category(&mut self, color: bool) {
-        let Some(source) = self.source_path.as_deref() else {
+        let Some(source) = self.source_path.clone() else {
             self.status = "Open a PDF first.".into();
             return;
         };
@@ -101,7 +101,7 @@ impl PdfSplitterApp {
             .set_file_name(&default_name)
             .save_file()
         {
-            self.export_to(source, &indices, &output);
+            self.export_to(&source, &indices, &output);
         }
     }
 
