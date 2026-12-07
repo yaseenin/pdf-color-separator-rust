@@ -388,7 +388,7 @@ impl PdfSplitterApp {
                         } else if image_response.clicked() || text_response.clicked() {
                             let (ctrl, shift) = ctx.input(|input| (input.modifiers.ctrl, input.modifiers.shift));
                             if shift {
-                                let anchor = last_selected.unwrap_or(page.source_index);
+                                let anchor = (*last_selected).unwrap_or(page.source_index);
                                 let start = anchor.min(page.source_index);
                                 let end = anchor.max(page.source_index);
                                 for candidate in pages.iter().filter(|candidate| {
