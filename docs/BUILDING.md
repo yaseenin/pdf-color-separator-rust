@@ -19,6 +19,8 @@ Do not distribute a DLL from an unverified download site.
 
 ## Development build
 
+Run these commands from the directory containing `Cargo.toml`:
+
     cargo check
     cargo test
     cargo run
@@ -29,4 +31,8 @@ Do not distribute a DLL from an unverified download site.
 
 The executable is written to target\release\pdf-color-splitter.exe.
 
-The first milestone opens, analyzes, previews, reclassifies, and exports selected pages. The print dialog, pricing/binding dialogs, multi-tab workspace, undo stack, rotation workflow, drag-and-drop, Acrobat handoff, and professional installer still need their own parity work. See MIGRATION_PLAN.md.
+## Current implementation and remaining work
+
+The Rust app includes multi-document tabs, analysis and preview, page selection/reclassification/rotation/deletion/undo, PDF exports and merging, password prompts, pricing and binding editors, settings, and print workflows. See [MIGRATION_PLAN.md](MIGRATION_PLAN.md) for implemented scope and remaining checks.
+
+The project has not yet been verified against a representative set of real PDFs and Windows printers. In particular, Windows printing delegates through the registered viewer's `printto` verb, which cannot reliably enforce per-job duplex, collation, grayscale, or DPI settings. Installer, app icon, PDF association, and upgrade/uninstall behavior are also not implemented.

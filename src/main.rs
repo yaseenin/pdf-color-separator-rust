@@ -1,6 +1,7 @@
 mod app;
 mod config;
 mod detection;
+mod page_ranges;
 mod pdf;
 mod pricing;
 mod print;
@@ -23,11 +24,7 @@ fn main() -> eframe::Result<()> {
         Box::new(move |_cc| {
             let mut application = app::PdfSplitterApp::default();
             if let Some(path) = initial_path.clone() {
-                if path.is_file() && path.extension().and_then(|ext| ext.to_str())
-                    .map(|ext| ext.eq_ignore_ascii_case("pdf")).unwrap_or(false)
-                {
-                    application.open_path(path);
-                }
+                application.open_path(path);
             }
             Ok(Box::new(application))
         }),

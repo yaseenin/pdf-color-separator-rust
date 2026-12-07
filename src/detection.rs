@@ -58,7 +58,11 @@ pub fn detect_color(image: &RgbImage, settings: DetectionSettings) -> DetectionR
     }
 
     if total == 0 {
-        return DetectionResult { is_color: false, color_percent: 0.0, ink_percent: 0.0 };
+        return DetectionResult {
+            is_color: false,
+            color_percent: 0.0,
+            ink_percent: 0.0,
+        };
     }
 
     let color_ratio = color_pixels as f32 / total as f32;

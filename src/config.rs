@@ -87,7 +87,8 @@ impl AppConfig {
             config.detection.pixel_ratio_threshold = value as f32 / 100.0;
         }
         if let Some(recent) = root.get("recent").and_then(Value::as_array) {
-            config.recent_files = recent.iter()
+            config.recent_files = recent
+                .iter()
                 .filter_map(Value::as_str)
                 .take(8)
                 .map(str::to_string)
@@ -152,9 +153,18 @@ impl AppConfig {
             for (name, values) in modes {
                 let defaults = PriceMode::default();
                 let mode = PriceMode {
-                    color_price: values.get("color_price").and_then(Value::as_f64).unwrap_or(defaults.color_price),
-                    bw_price_first_10: values.get("bw_price_first_10").and_then(Value::as_f64).unwrap_or(defaults.bw_price_first_10),
-                    bw_price_after_10: values.get("bw_price_after_10").and_then(Value::as_f64).unwrap_or(defaults.bw_price_after_10),
+                    color_price: values
+                        .get("color_price")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(defaults.color_price),
+                    bw_price_first_10: values
+                        .get("bw_price_first_10")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(defaults.bw_price_first_10),
+                    bw_price_after_10: values
+                        .get("bw_price_after_10")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(defaults.bw_price_after_10),
                 };
                 config.pricing.modes.insert(name.clone(), mode);
             }
@@ -201,7 +211,8 @@ mod tests {
 
     #[test]
     fn migrates_original_python_price_modes_and_binding_bands() {
-        let old: Value = serde_json::from_str(r#"{
+        let old: Value = serde_json::from_str(
+            r#"{
             "sat": 0.12,
             "px": 0.5,
             "recent": ["one.pdf"],
@@ -224,7 +235,9 @@ mod tests {
                     }
                 }
             }
-        }"#).unwrap();
+        }"#,
+        )
+        .unwrap();
 
         let config = AppConfig::from_python_v4(&old);
         assert_eq!(config.detection.pixel_ratio_threshold, 0.005);

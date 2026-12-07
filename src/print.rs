@@ -14,7 +14,11 @@ pub struct PrintQueueOptions {
 pub fn list_printers() -> Vec<String> {
     #[cfg(windows)]
     let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-Command", "Get-Printer | Select-Object -ExpandProperty Name"])
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Get-Printer | Select-Object -ExpandProperty Name",
+        ])
         .output();
 
     #[cfg(not(windows))]
@@ -22,12 +26,20 @@ pub fn list_printers() -> Vec<String> {
 
     if let Ok(output) = output {
         let text = String::from_utf8_lossy(&output.stdout);
-        let printers: Vec<String> = text.lines()
+        let printers: Vec<String> = text
+            .lines()
             .filter_map(|line| {
                 #[cfg(windows)]
-                { let value = line.trim(); (!value.is_empty()).then(|| value.to_string()) }
+                {
+                    let value = line.trim();
+                    (!value.is_empty()).then(|| value.to_string())
+                }
                 #[cfg(not(windows))]
-                { line.strip_prefix("printer ").and_then(|v| v.split_whitespace().next()).map(str::to_string) }
+                {
+                    line.strip_prefix("printer ")
+                        .and_then(|v| v.split_whitespace().next())
+                        .map(str::to_string)
+                }
             })
             .collect();
         if !printers.is_empty() {
@@ -37,7 +49,12 @@ pub fn list_printers() -> Vec<String> {
     vec!["Default Printer".into()]
 }
 
-pub fn send_to_printer(path: &Path, printer: &str, copies: u32, options: &PrintQueueOptions) -> Result<()> {
+pub fn send_to_printer(
+    path: &Path,
+    printer: &str,
+    copies: u32,
+    options: &PrintQueueOptions,
+) -> Result<()> {
     if !path.is_file() {
         return Err(anyhow!("Print PDF does not exist: {}", path.display()));
     }
@@ -45,7 +62,9 @@ pub fn send_to_printer(path: &Path, printer: &str, copies: u32, options: &PrintQ
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        use windows_sys::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
         fn wide(value: &std::ffi::OsStr) -> Vec<u16> {
@@ -80,16 +99,23 @@ pub fn send_to_printer(path: &Path, printer: &str, copies: u32, options: &PrintQ
                     0,
                 );
                 if result as isize <= 32 {
-                    if com_result >= 0 { CoUninitialize(); }
-                    return Err(anyhow!("Windows print submission failed (ShellExecute code {}).", result as isize));
+                    if com_result >= 0 {
+                        CoUninitialize();
+                    }
+                    return Err(anyhow!(
+                        "Windows print submission failed (ShellExecute code {}).",
+                        result as isize
+                    ));
                 }
             }
-            if com_result >= 0 { CoUninitialize(); }
+            if com_result >= 0 {
+                CoUninitialize();
+            }
         }
         Ok(())
     }
 
-#[cfg(not(windows))]
+    #[cfg(not(windows))]
     {
         let sides = match options.duplex_mode.as_str() {
             "Long-edge flip" => "two-sided-long-edge",
@@ -112,11 +138,20 @@ pub fn send_to_printer(path: &Path, printer: &str, copies: u32, options: &PrintQ
         };
 
         let mut command = Command::new("lpr");
-        command.arg("-P").arg(printer)
-            .arg("-#").arg(copies.max(1).to_string())
-            .arg("-o").arg(format!("sides={sides}"))
-            .arg("-o").arg(format!("Collate={}", if options.collate { "True" } else { "False" }))
-            .arg("-o").arg(format!("printer-resolution={}dpi", options.dpi.max(72)));
+        command
+            .arg("-P")
+            .arg(printer)
+            .arg("-#")
+            .arg(copies.max(1).to_string())
+            .arg("-o")
+            .arg(format!("sides={sides}"))
+            .arg("-o")
+            .arg(format!(
+                "Collate={}",
+                if options.collate { "True" } else { "False" }
+            ))
+            .arg("-o")
+            .arg(format!("printer-resolution={}dpi", options.dpi.max(72)));
         if let Some(media) = media {
             command.arg("-o").arg(format!("media={media}"));
         }
@@ -136,7 +171,9 @@ pub fn send_to_printer(path: &Path, printer: &str, copies: u32, options: &PrintQ
 #[cfg(windows)]
 pub fn open_printer_preferences(printer: &str) -> Result<()> {
     if printer.trim().is_empty() || printer == "Default Printer" {
-        return Err(anyhow!("Select an installed printer before opening its preferences."));
+        return Err(anyhow!(
+            "Select an installed printer before opening its preferences."
+        ));
     }
     let status = Command::new("rundll32.exe")
         .args(["printui.dll,PrintUIEntry", "/e", "/n", printer])
@@ -149,6 +186,7 @@ pub fn open_printer_preferences(printer: &str) -> Result<()> {
 /// Native printer preferences are available only through the Windows print driver.
 #[cfg(not(windows))]
 pub fn open_printer_preferences(_printer: &str) -> Result<()> {
-    Err(anyhow!("Native printer preferences are available only on Windows."))
+    Err(anyhow!(
+        "Native printer preferences are available only on Windows."
+    ))
 }
-
