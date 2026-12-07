@@ -21,9 +21,9 @@ pub struct AppConfig {
     pub grayscale_bw: bool,
     pub auto_save_settings: bool,
     pub default_binding: String,
-    pub binding_enabled: bool,
     pub zoom_level: String,
     pub view_mode: String,
+    pub dark_mode: bool,
 }
 
 impl Default for AppConfig {
@@ -42,9 +42,9 @@ impl Default for AppConfig {
             grayscale_bw: true,
             auto_save_settings: true,
             default_binding: "None".into(),
-            binding_enabled: false,
             zoom_level: "M".into(),
             view_mode: "Grid".into(),
+            dark_mode: false,
         }
     }
 }
@@ -126,9 +126,6 @@ impl AppConfig {
         if let Some(value) = settings.get("auto_save_settings").and_then(Value::as_bool) {
             config.auto_save_settings = value;
         }
-        if let Some(value) = settings.get("binding_enabled").and_then(Value::as_bool) {
-            config.binding_enabled = value;
-        }
         if let Some(value) = settings.get("default_binding").and_then(Value::as_str) {
             config.default_binding = value.to_string();
         }
@@ -208,6 +205,18 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dark_mode_setting_defaults_off_and_round_trips() {
+        let legacy: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.dark_mode);
+
+        let mut config = AppConfig::default();
+        config.dark_mode = true;
+        let restored: AppConfig =
+            serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
+        assert!(restored.dark_mode);
+    }
 
     #[test]
     fn migrates_original_python_price_modes_and_binding_bands() {

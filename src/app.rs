@@ -26,6 +26,64 @@ struct WorkspaceSnapshot {
     states: Vec<PageState>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    Print,
+    Performance,
+    Defaults,
+    Pricing,
+}
+
+struct SettingsSnapshot {
+    config: AppConfig,
+    pricing: PricingSettings,
+    detection: DetectionSettings,
+    binding_type: String,
+}
+
+#[derive(Clone, Copy)]
+struct UiPalette {
+    panel: egui::Color32,
+    surface: egui::Color32,
+    canvas: egui::Color32,
+    border: egui::Color32,
+    muted: egui::Color32,
+    selection: egui::Color32,
+    metric_background: egui::Color32,
+    toolbar: egui::Color32,
+    detection_toolbar: egui::Color32,
+}
+
+impl UiPalette {
+    fn for_mode(dark: bool) -> Self {
+        if dark {
+            Self {
+                panel: egui::Color32::from_rgb(29, 32, 38),
+                surface: egui::Color32::from_rgb(38, 42, 50),
+                canvas: egui::Color32::from_rgb(23, 26, 32),
+                border: egui::Color32::from_rgb(65, 72, 83),
+                muted: egui::Color32::from_rgb(164, 173, 186),
+                selection: egui::Color32::from_rgb(44, 67, 94),
+                metric_background: egui::Color32::from_rgb(57, 63, 73),
+                toolbar: egui::Color32::from_rgb(25, 28, 34),
+                detection_toolbar: egui::Color32::from_rgb(38, 42, 50),
+            }
+        } else {
+            Self {
+                panel: egui::Color32::from_rgb(242, 243, 246),
+                surface: egui::Color32::WHITE,
+                canvas: egui::Color32::from_rgb(224, 227, 232),
+                border: egui::Color32::from_rgb(208, 212, 219),
+                muted: egui::Color32::from_rgb(105, 112, 122),
+                selection: egui::Color32::from_rgb(212, 229, 250),
+                metric_background: egui::Color32::from_rgb(232, 234, 238),
+                toolbar: egui::Color32::from_rgb(35, 38, 44),
+                detection_toolbar: egui::Color32::from_rgb(240, 241, 244),
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct DocumentTab {
     id: usize,
@@ -33,7 +91,7 @@ struct DocumentTab {
     password: Option<String>,
     pages: Vec<PageInfo>,
     selected: HashSet<usize>,
-    last_selected: Option<usize>,
+    last_selected: [Option<usize>; 2],
     deleted: HashSet<usize>,
     undo_stack: Vec<WorkspaceSnapshot>,
     range_input: [String; 2],
@@ -55,8 +113,11 @@ enum AnalysisMessage {
 enum PageContextAction {
     Move(usize, bool),
     Rotate(usize, i32),
+    ResetRotation(usize),
     Delete(usize),
     Preview(usize),
+    SelectAll(bool),
+    DeselectAll(bool),
 }
 
 pub struct PdfSplitterApp {
@@ -72,7 +133,7 @@ pub struct PdfSplitterApp {
     password_input: String,
     pages: Vec<PageInfo>,
     selected: HashSet<usize>,
-    last_selected: Option<usize>,
+    last_selected: [Option<usize>; 2],
     deleted: HashSet<usize>,
     undo_stack: Vec<WorkspaceSnapshot>,
     range_input: [String; 2],
@@ -94,6 +155,8 @@ pub struct PdfSplitterApp {
     binding_edit_type: String,
     binding_edit_prices: [f64; 5],
     new_binding_type: String,
+    settings_tab: SettingsTab,
+    settings_snapshot: Option<SettingsSnapshot>,
     bill_open: bool,
     delete_confirmation_open: bool,
     settings_open: bool,
@@ -148,7 +211,7 @@ impl Default for PdfSplitterApp {
             password_input: String::new(),
             pages: Vec::new(),
             selected: HashSet::new(),
-            last_selected: None,
+            last_selected: [None, None],
             deleted: HashSet::new(),
             undo_stack: Vec::new(),
             range_input: [String::new(), String::new()],
@@ -169,6 +232,8 @@ impl Default for PdfSplitterApp {
             binding_edit_type: "None".into(),
             binding_edit_prices: [0.0; 5],
             new_binding_type: String::new(),
+            settings_tab: SettingsTab::Print,
+            settings_snapshot: None,
             bill_open: false,
             delete_confirmation_open: false,
             settings_open: false,
@@ -454,7 +519,7 @@ impl PdfSplitterApp {
                         tab.password = password.clone();
                         tab.pages = pages.clone();
                         tab.selected.clear();
-                        tab.last_selected = None;
+                        tab.last_selected = [None, None];
                         tab.deleted.clear();
                         tab.undo_stack.clear();
                         tab.error = None;
@@ -464,7 +529,7 @@ impl PdfSplitterApp {
                         self.pdf_password = password;
                         self.pages = pages;
                         self.selected.clear();
-                        self.last_selected = None;
+                        self.last_selected = [None, None];
                         self.deleted.clear();
                         self.undo_stack.clear();
                         self.textures.clear();
@@ -516,6 +581,30 @@ impl PdfSplitterApp {
         if let Err(err) = self.config.save() {
             self.error = Some(format!("Could not save settings: {err:#}"));
         }
+    }
+
+    fn open_settings(&mut self) {
+        if !self.settings_open {
+            self.settings_snapshot = Some(SettingsSnapshot {
+                config: self.config.clone(),
+                pricing: self.pricing.clone(),
+                detection: self.detection,
+                binding_type: self.binding_type.clone(),
+            });
+        }
+        self.settings_open = true;
+    }
+
+    fn cancel_settings(&mut self) {
+        if let Some(snapshot) = self.settings_snapshot.take() {
+            self.config = snapshot.config;
+            self.pricing = snapshot.pricing;
+            self.detection = snapshot.detection;
+            self.binding_type = snapshot.binding_type;
+            self.zoom_level = self.config.zoom_level.clone();
+            self.view_mode = self.config.view_mode.clone();
+        }
+        self.settings_open = false;
     }
 
     fn open_print_dialog(&mut self) {
@@ -763,11 +852,7 @@ impl PdfSplitterApp {
                         }
                     });
                 let total_pages = self.current_indices(true).len() + self.current_indices(false).len();
-                let binding_cost = if self.config.binding_enabled {
-                    self.pricing.binding_cost(total_pages, &self.binding_type)
-                } else {
-                    0.0
-                };
+                let binding_cost = self.pricing.binding_cost(total_pages, &self.binding_type);
                 ui.horizontal(|ui| {
                     ui.label(format!("Binding estimate: ₹{binding_cost:.2}"));
                     if ui.button("Edit binding prices...").clicked() {
@@ -848,6 +933,24 @@ impl PdfSplitterApp {
             .copied()
             .unwrap_or([0.0; 5]);
         self.binding_editor_open = true;
+    }
+
+    fn bill_page_detail(ui: &mut egui::Ui, indices: &[usize]) {
+        let ranges = ranges_str(indices.iter().copied());
+        ui.add_sized(
+            [240.0, 18.0],
+            egui::Label::new(
+                egui::RichText::new(format!("Pages: {ranges}"))
+                    .small()
+                    .weak(),
+            )
+            .truncate(),
+        )
+        .on_hover_text(format!("Pages: {ranges}"));
+        ui.label("");
+        ui.label("");
+        ui.label("");
+        ui.end_row();
     }
 
     fn show_dialogs(&mut self, ctx: &egui::Context) {
@@ -1053,7 +1156,8 @@ impl PdfSplitterApp {
             let mut open = true;
             egui::Window::new("Detailed Bill Breakdown")
                 .open(&mut open)
-                .resizable(false)
+                .resizable(true)
+                .default_size([650.0, 500.0])
                 .show(ctx, |ui| {
                     let color = self
                         .pages
@@ -1065,6 +1169,8 @@ impl PdfSplitterApp {
                         .iter()
                         .filter(|p| !p.is_color && !self.deleted.contains(&p.source_index))
                         .count();
+                    let color_indices = self.current_indices(true);
+                    let bw_indices = self.current_indices(false);
                     let mode = self
                         .pricing
                         .modes
@@ -1073,45 +1179,92 @@ impl PdfSplitterApp {
                         .unwrap_or_default();
                     let bw_first = bw.min(10);
                     let bw_after = bw.saturating_sub(10);
-                    let binding = if self.config.binding_enabled {
-                        self.pricing.binding_cost(color + bw, &self.binding_type)
-                    } else {
-                        0.0
-                    };
-                    ui.label(format!(
-                        "Color pages: {color} × ₹{:.2} = ₹{:.2}",
-                        mode.color_price,
-                        color as f64 * mode.color_price
-                    ));
-                    ui.label(format!(
-                        "Color pages: {}",
-                        ranges_str(self.current_indices(true))
-                    ));
-                    ui.label(format!(
-                        "B/W first 10: {bw_first} × ₹{:.2} = ₹{:.2}",
-                        mode.bw_price_first_10,
-                        bw_first as f64 * mode.bw_price_first_10
-                    ));
-                    ui.label(format!(
-                        "B/W pages: {}",
-                        ranges_str(self.current_indices(false))
-                    ));
-                    ui.label(format!(
-                        "B/W after 10: {bw_after} × ₹{:.2} = ₹{:.2}",
-                        mode.bw_price_after_10,
-                        bw_after as f64 * mode.bw_price_after_10
-                    ));
-                    ui.label(format!("Binding ({}): ₹{binding:.2}", self.binding_type));
-                    ui.separator();
-                    let binding_type = if self.config.binding_enabled {
-                        &self.binding_type
-                    } else {
-                        "None"
-                    };
-                    ui.heading(format!(
-                        "TOTAL: ₹{:.2}",
-                        self.pricing.calculate(color, bw, binding_type)
-                    ));
+                    let binding = self.pricing.binding_cost(color + bw, &self.binding_type);
+                    let binding_type = self.binding_type.as_str();
+                    let total = self.pricing.calculate(color, bw, binding_type);
+                    let file_name = self
+                        .source_path
+                        .as_deref()
+                        .and_then(Path::file_name)
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("—");
+                    let palette = UiPalette::for_mode(self.config.dark_mode);
+                    ui.horizontal(|ui| {
+                        ui.strong("File Name:");
+                        ui.label(file_name);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.strong("Paper Type:");
+                        ui.label(&self.pricing.active_mode);
+                    });
+                    ui.add_space(8.0);
+                    egui::Frame::group(ui.style())
+                        .fill(palette.surface)
+                        .show(ui, |ui| {
+                            egui::Grid::new("bill-breakdown-table")
+                                .num_columns(4)
+                                .spacing([14.0, 7.0])
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    ui.strong("Item Description");
+                                    ui.strong("Qty/Pages");
+                                    ui.strong("Rate (₹)");
+                                    ui.strong("Amount (₹)");
+                                    ui.end_row();
+                                    ui.separator();
+                                    ui.separator();
+                                    ui.separator();
+                                    ui.separator();
+                                    ui.end_row();
+
+                                    ui.label("Color Pages");
+                                    ui.label(color.to_string());
+                                    ui.label(format!("₹{:.2}", mode.color_price));
+                                    ui.label(format!("₹{:.2}", color as f64 * mode.color_price));
+                                    ui.end_row();
+                                    Self::bill_page_detail(ui, &color_indices);
+
+                                    ui.label("B/W Pages (First 10)");
+                                    ui.label(bw_first.to_string());
+                                    ui.label(format!("₹{:.2}", mode.bw_price_first_10));
+                                    ui.label(format!(
+                                        "₹{:.2}",
+                                        bw_first as f64 * mode.bw_price_first_10
+                                    ));
+                                    ui.end_row();
+                                    Self::bill_page_detail(ui, &bw_indices[..bw_first]);
+
+                                    ui.label("B/W Pages (After 10)");
+                                    ui.label(bw_after.to_string());
+                                    ui.label(format!("₹{:.2}", mode.bw_price_after_10));
+                                    ui.label(format!(
+                                        "₹{:.2}",
+                                        bw_after as f64 * mode.bw_price_after_10
+                                    ));
+                                    ui.end_row();
+                                    Self::bill_page_detail(ui, &bw_indices[bw_first..]);
+
+                                    ui.label(format!("Binding ({binding_type})"));
+                                    ui.label("—");
+                                    ui.label("—");
+                                    ui.label(format!("₹{binding:.2}"));
+                                    ui.end_row();
+
+                                    ui.separator();
+                                    ui.separator();
+                                    ui.separator();
+                                    ui.separator();
+                                    ui.end_row();
+                                    ui.strong("TOTAL DUE:");
+                                    ui.strong((color + bw).to_string());
+                                    ui.label("");
+                                    ui.colored_label(
+                                        egui::Color32::from_rgb(31, 145, 78),
+                                        egui::RichText::new(format!("₹{total:.2}")).strong(),
+                                    );
+                                    ui.end_row();
+                                });
+                        });
                 });
             if !open {
                 self.bill_open = false;
@@ -1131,103 +1284,234 @@ impl PdfSplitterApp {
             return;
         }
         let mut open = true;
-        egui::Window::new("Settings").open(&mut open).resizable(true)
-            .default_size([560.0, 620.0]).show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.heading("Print");
-                    egui::ComboBox::from_label("Print resolution")
-                        .selected_text(format!("{} DPI", self.config.print_dpi))
-                        .show_ui(ui, |ui| {
-                            for dpi in [150_u32, 200, 300, 400, 600] {
-                                ui.selectable_value(&mut self.config.print_dpi, dpi, format!("{dpi} DPI"));
-                            }
-                        });
-                    ui.add(egui::Slider::new(&mut self.config.cleanup_delay_seconds, 10..=300)
-                        .text("Temporary print file cleanup delay (seconds)"));
-                    ui.checkbox(&mut self.config.grayscale_bw, "Force grayscale for B/W prints");
-                    ui.checkbox(&mut self.config.auto_save_settings, "Remember print settings");
-
-                    ui.separator();
-                    ui.heading("Performance");
-                    ui.add(egui::Slider::new(&mut self.config.detection_quality, 0.1..=1.0)
-                        .text("Detection quality"));
-                    ui.add(egui::Slider::new(&mut self.config.preview_quality, 0.5..=3.0)
-                        .text("Preview quality"));
-                    ui.label("Higher quality renders more pixels and may take longer or use more memory.");
-
-                    ui.separator();
-                    ui.heading("Defaults");
-                    egui::ComboBox::from_label("Paper")
-                        .selected_text(&self.config.default_paper)
-                        .show_ui(ui, |ui| {
-                            for paper in paper_size_names() {
-                                ui.selectable_value(&mut self.config.default_paper, (*paper).into(), *paper);
-                            }
-                        });
-                    egui::ComboBox::from_label("Orientation")
-                        .selected_text(&self.config.default_orientation)
-                        .show_ui(ui, |ui| {
-                            for value in ["Portrait", "Landscape", "Auto"] {
-                                ui.selectable_value(&mut self.config.default_orientation, value.into(), value);
-                            }
-                        });
-                    egui::ComboBox::from_label("Scale mode")
-                        .selected_text(&self.config.default_scale)
-                        .show_ui(ui, |ui| {
-                            for value in ["Fit to Page", "Actual Size (100%)", "Shrink to Fit", "Fill Page (Crop)", "Custom %..."] {
-                                ui.selectable_value(&mut self.config.default_scale, value.into(), value);
-                            }
-                        });
-                    ui.checkbox(&mut self.config.binding_enabled, "Include binding in price calculations");
-                    egui::ComboBox::from_label("Default binding")
-                        .selected_text(&self.config.default_binding)
-                        .show_ui(ui, |ui| {
-                            for value in self.pricing.binding_prices.keys() {
-                                ui.selectable_value(&mut self.config.default_binding, value.clone(), value);
-                            }
-                        });
-                    egui::ComboBox::from_label("Default thumbnail zoom")
-                        .selected_text(&self.config.zoom_level)
-                        .show_ui(ui, |ui| {
-                            for value in ["XS", "S", "M", "L", "XL"] {
-                                ui.selectable_value(&mut self.config.zoom_level, value.into(), value);
-                            }
-                        });
-                    egui::ComboBox::from_label("Default page view")
-                        .selected_text(&self.config.view_mode)
-                        .show_ui(ui, |ui| {
-                            for value in ["Grid", "List"] {
-                                ui.selectable_value(&mut self.config.view_mode, value.into(), value);
-                            }
-                        });
-
-                    ui.separator();
-                    ui.heading("Pricing");
-                    egui::ComboBox::from_label("Active pricing mode")
-                        .selected_text(&self.pricing.active_mode)
-                        .show_ui(ui, |ui| {
-                            for name in self.pricing.modes.keys() {
-                                ui.selectable_value(&mut self.pricing.active_mode, name.clone(), name);
-                            }
-                        });
-                    if let Some(mode) = self.pricing.modes.get_mut(&self.pricing.active_mode) {
-                        ui.add(egui::DragValue::new(&mut mode.color_price).prefix("Color/page ₹").speed(0.5));
-                        ui.add(egui::DragValue::new(&mut mode.bw_price_first_10).prefix("B/W first 10 ₹").speed(0.5));
-                        ui.add(egui::DragValue::new(&mut mode.bw_price_after_10).prefix("B/W after 10 ₹").speed(0.5));
+        egui::Window::new("⚙  SETTINGS")
+            .open(&mut open)
+            .resizable(true)
+            .default_size([850.0, 520.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    for (tab, label) in [
+                        (SettingsTab::Print, "Print"),
+                        (SettingsTab::Performance, "Performance"),
+                        (SettingsTab::Defaults, "Defaults"),
+                        (SettingsTab::Pricing, "Pricing"),
+                    ] {
+                        ui.selectable_value(&mut self.settings_tab, tab, label);
                     }
-                    ui.checkbox(&mut self.config.binding_enabled, "Enable binding charges");
-                    ui.horizontal(|ui| {
-                        if ui.button("Manage price modes...").clicked() {
-                            self.open_price_editor();
+                });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("settings-tab-content")
+                    .show(ui, |ui| match self.settings_tab {
+                        SettingsTab::Print => {
+                            ui.heading("Print Settings");
+                            egui::ComboBox::from_label("Print Resolution (DPI)")
+                                .selected_text(format!("{} DPI", self.config.print_dpi))
+                                .show_ui(ui, |ui| {
+                                    for dpi in [150_u32, 200, 300, 400, 600] {
+                                        ui.selectable_value(
+                                            &mut self.config.print_dpi,
+                                            dpi,
+                                            format!("{dpi}"),
+                                        );
+                                    }
+                                });
+                            ui.add(
+                                egui::Slider::new(&mut self.config.cleanup_delay_seconds, 10..=300)
+                                    .text("Temp file cleanup delay (seconds)"),
+                            );
+                            ui.checkbox(
+                                &mut self.config.grayscale_bw,
+                                "Force grayscale on B/W prints",
+                            );
+                            ui.checkbox(
+                                &mut self.config.auto_save_settings,
+                                "Remember last print settings",
+                            );
                         }
-                        if ui.button("Manage binding prices...").clicked() {
-                            self.open_binding_editor();
+                        SettingsTab::Performance => {
+                            ui.heading("Performance Settings");
+                            ui.label("Color Detection Quality:");
+                            ui.horizontal(|ui| {
+                                for (quality, label) in [
+                                    (0.1, "Fast"),
+                                    (0.3, "Normal"),
+                                    (0.5, "High"),
+                                    (1.0, "Maximum"),
+                                ] {
+                                    ui.radio_value(
+                                        &mut self.config.detection_quality,
+                                        quality,
+                                        label,
+                                    );
+                                }
+                            });
+                            ui.label("Lower quality analyzes faster with less detail.");
+                            ui.separator();
+                            ui.label("Preview Rendering Quality:");
+                            ui.horizontal(|ui| {
+                                for (quality, label) in [
+                                    (1.0, "Standard"),
+                                    (1.5, "High"),
+                                    (2.0, "Very High"),
+                                    (3.0, "Maximum"),
+                                ] {
+                                    ui.radio_value(
+                                        &mut self.config.preview_quality,
+                                        quality,
+                                        label,
+                                    );
+                                }
+                            });
+                            ui.label("Higher quality previews are sharper and use more memory.");
+                        }
+                        SettingsTab::Defaults => {
+                            ui.heading("Default Print Settings");
+                            egui::ComboBox::from_label("Paper Size")
+                                .selected_text(&self.config.default_paper)
+                                .show_ui(ui, |ui| {
+                                    for paper in paper_size_names() {
+                                        ui.selectable_value(
+                                            &mut self.config.default_paper,
+                                            (*paper).into(),
+                                            *paper,
+                                        );
+                                    }
+                                });
+                            ui.horizontal(|ui| {
+                                ui.label("Orientation:");
+                                for value in ["Portrait", "Landscape", "Auto"] {
+                                    ui.radio_value(
+                                        &mut self.config.default_orientation,
+                                        value.into(),
+                                        value,
+                                    );
+                                }
+                            });
+                            egui::ComboBox::from_label("Default Scale Mode")
+                                .selected_text(&self.config.default_scale)
+                                .show_ui(ui, |ui| {
+                                    for value in [
+                                        "Fit to Page",
+                                        "Actual Size (100%)",
+                                        "Shrink to Fit",
+                                        "Fill Page (Crop)",
+                                        "Custom %...",
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.config.default_scale,
+                                            value.into(),
+                                            value,
+                                        );
+                                    }
+                                });
+                            egui::ComboBox::from_label("Default Binding")
+                                .selected_text(&self.config.default_binding)
+                                .show_ui(ui, |ui| {
+                                    for name in self.pricing.binding_prices.keys() {
+                                        ui.selectable_value(
+                                            &mut self.config.default_binding,
+                                            name.clone(),
+                                            name,
+                                        );
+                                    }
+                                });
+                            egui::ComboBox::from_label("Default Thumbnail Zoom")
+                                .selected_text(&self.config.zoom_level)
+                                .show_ui(ui, |ui| {
+                                    for value in ["XS", "S", "M", "L", "XL"] {
+                                        ui.selectable_value(
+                                            &mut self.config.zoom_level,
+                                            value.into(),
+                                            value,
+                                        );
+                                    }
+                                });
+                            egui::ComboBox::from_label("Default Page View")
+                                .selected_text(&self.config.view_mode)
+                                .show_ui(ui, |ui| {
+                                    for value in ["Grid", "List"] {
+                                        ui.selectable_value(
+                                            &mut self.config.view_mode,
+                                            value.into(),
+                                            value,
+                                        );
+                                    }
+                                });
+                        }
+                        SettingsTab::Pricing => {
+                            ui.heading("Pricing");
+                            egui::ComboBox::from_label("Active Pricing Mode")
+                                .selected_text(&self.pricing.active_mode)
+                                .show_ui(ui, |ui| {
+                                    for name in self.pricing.modes.keys() {
+                                        ui.selectable_value(
+                                            &mut self.pricing.active_mode,
+                                            name.clone(),
+                                            name,
+                                        );
+                                    }
+                                });
+                            if let Some(mode) =
+                                self.pricing.modes.get_mut(&self.pricing.active_mode)
+                            {
+                                ui.add(
+                                    egui::DragValue::new(&mut mode.color_price)
+                                        .prefix("Color page ₹")
+                                        .speed(0.5),
+                                );
+                                ui.add(
+                                    egui::DragValue::new(&mut mode.bw_price_first_10)
+                                        .prefix("B/W first 10 pages ₹")
+                                        .speed(0.5),
+                                );
+                                ui.add(
+                                    egui::DragValue::new(&mut mode.bw_price_after_10)
+                                        .prefix("B/W after 10 pages ₹")
+                                        .speed(0.5),
+                                );
+                            }
+                            ui.horizontal(|ui| {
+                                if ui.button("⚙ Edit Binding Prices").clicked() {
+                                    self.open_binding_editor();
+                                }
+                                if ui.button("Manage Price Modes").clicked() {
+                                    self.open_price_editor();
+                                }
+                            });
                         }
                     });
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Save Settings").clicked() {
-                            let detection_changed = self.config.detection != self.detection;
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Reset to Defaults").clicked() {
+                        let defaults = AppConfig::default();
+                        self.config = defaults.clone();
+                        self.detection = defaults.detection;
+                        self.pricing = defaults.pricing;
+                        self.binding_type = defaults.default_binding;
+                        self.zoom_level = defaults.zoom_level;
+                        self.view_mode = defaults.view_mode;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("Save Settings")
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(egui::Color32::from_rgb(204, 0, 0)),
+                            )
+                            .clicked()
+                        {
+                            let detection_changed = self
+                                .settings_snapshot
+                                .as_ref()
+                                .map(|snapshot| {
+                                    snapshot.detection != self.detection
+                                        || snapshot.config.detection_quality
+                                            != self.config.detection_quality
+                                })
+                                .unwrap_or(self.config.detection != self.detection);
                             self.config.detection = self.detection;
                             self.config.pricing = self.pricing.clone();
                             self.binding_type = self.config.default_binding.clone();
@@ -1237,21 +1521,17 @@ impl PdfSplitterApp {
                             if detection_changed {
                                 self.reanalyze();
                             }
+                            self.settings_snapshot = None;
                             self.settings_open = false;
                         }
-                        if ui.button("Reset Defaults").clicked() {
-                            let defaults = AppConfig::default();
-                            self.config = defaults.clone();
-                            self.detection = defaults.detection;
-                            self.pricing = defaults.pricing;
-                            self.binding_type = defaults.default_binding;
-                            self.persist_config();
+                        if ui.button("Cancel").clicked() {
+                            self.cancel_settings();
                         }
                     });
                 });
             });
         if !open {
-            self.settings_open = false;
+            self.cancel_settings();
         }
     }
 
@@ -1511,7 +1791,9 @@ impl PdfSplitterApp {
         }
         self.selected.clear();
         self.selected.insert(index);
-        self.last_selected = Some(index);
+        if let Some(page) = self.pages.iter().find(|page| page.source_index == index) {
+            self.last_selected[usize::from(!page.is_color)] = Some(index);
+        }
         self.jump_target = Some(index);
         self.status = format!("Selected page {page_number}.");
     }
@@ -1731,98 +2013,101 @@ impl PdfSplitterApp {
     }
 
     fn open_pages_in_default_viewer(&mut self, color: Option<bool>) {
+        if color.is_none() {
+            self.open_both_categories_in_default_viewer();
+            return;
+        }
         let Some(source) = self.source_path.clone() else {
             self.status = "Open a PDF first.".into();
             return;
         };
-        let indices: Vec<usize> = self
-            .pages
-            .iter()
-            .filter(|page| !self.deleted.contains(&page.source_index))
-            .filter(|page| color.map(|value| page.is_color == value).unwrap_or(true))
-            .map(|page| page.source_index)
-            .collect();
-        if indices.is_empty() {
-            self.status = "No pages are available for the selected group.".into();
-            return;
-        }
-        let rotations = self.selected_rotations(&indices);
-        let label = match color {
-            Some(true) => "color",
-            Some(false) => "bw",
-            None => "both",
-        };
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0);
-        let output =
-            std::env::temp_dir().join(format!("{}_{label}_{stamp}.pdf", file_stem(&source)));
-        if let Err(err) = pdf::export_pages(
-            &source,
-            &indices,
-            &rotations,
-            &output,
-            self.pdf_password.as_deref(),
-        ) {
-            self.error = Some(format!("Could not prepare PDF for viewer: {err:#}"));
-            return;
-        }
-
-        #[cfg(windows)]
-        let result = {
-            use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::UI::Shell::ShellExecuteW;
-            let operation: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-            let file: Vec<u16> = output
-                .as_os_str()
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
-            let result = unsafe {
-                ShellExecuteW(
-                    std::ptr::null_mut(),
-                    operation.as_ptr(),
-                    file.as_ptr(),
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    1,
-                )
-            };
-            if result as isize <= 32 {
-                Err(format!(
-                    "Windows could not open the exported PDF (ShellExecute code {}).",
-                    result as isize
-                ))
-            } else {
-                Ok(())
+        let is_color = color.unwrap_or(false);
+        let (output, count) = match self.prepare_viewer_pdf(&source, is_color) {
+            Ok(result) => result,
+            Err(message) => {
+                self.error = Some(message);
+                self.status = "Could not prepare PDF for viewer.".into();
+                return;
             }
         };
-        #[cfg(target_os = "macos")]
-        let result = std::process::Command::new("open")
-            .arg(&output)
-            .spawn()
-            .map(|_| ())
-            .map_err(|err| format!("Could not launch the default PDF viewer: {err}"));
-        #[cfg(all(not(windows), not(target_os = "macos")))]
-        let result = std::process::Command::new("xdg-open")
-            .arg(&output)
-            .spawn()
-            .map(|_| ())
-            .map_err(|err| format!("Could not launch the default PDF viewer: {err}"));
-
-        match result {
-            Ok(()) => {
-                self.status = format!(
-                    "Opened {} page(s) in the default PDF viewer.",
-                    indices.len()
-                )
-            }
+        match launch_default_pdf_viewer(&output) {
+            Ok(()) => self.status = format!("Opened {count} page(s) in the default PDF viewer."),
             Err(message) => {
                 self.error = Some(message);
                 self.status = "Could not open exported PDF.".into();
             }
         }
+    }
+
+    fn open_both_categories_in_default_viewer(&mut self) {
+        let Some(source) = self.source_path.clone() else {
+            self.status = "Open a PDF first.".into();
+            return;
+        };
+        let color_pdf = self.prepare_viewer_pdf(&source, true);
+        let bw_pdf = self.prepare_viewer_pdf(&source, false);
+        let ((color_path, color_count), (bw_path, bw_count)) = match (color_pdf, bw_pdf) {
+            (Ok(color), Ok(bw)) => (color, bw),
+            (Err(message), _) | (_, Err(message)) => {
+                self.error = Some(message);
+                self.status = "Could not prepare both PDFs for viewing.".into();
+                return;
+            }
+        };
+
+        let color_result = launch_default_pdf_viewer(&color_path);
+        let bw_result = launch_default_pdf_viewer(&bw_path);
+        match (color_result, bw_result) {
+            (Ok(()), Ok(())) => {
+                self.status = format!(
+                    "Opened Color ({color_count} pages) and B/W ({bw_count} pages) PDFs separately."
+                );
+            }
+            (Err(color_error), Ok(())) => {
+                self.error = Some(format!("Color PDF: {color_error}"));
+                self.status = "Opened B/W PDF; Color PDF could not be opened.".into();
+            }
+            (Ok(()), Err(bw_error)) => {
+                self.error = Some(format!("B/W PDF: {bw_error}"));
+                self.status = "Opened Color PDF; B/W PDF could not be opened.".into();
+            }
+            (Err(color_error), Err(bw_error)) => {
+                self.error = Some(format!("Color PDF: {color_error}; B/W PDF: {bw_error}"));
+                self.status = "Could not open either exported PDF.".into();
+            }
+        }
+    }
+
+    fn prepare_viewer_pdf(&self, source: &Path, color: bool) -> Result<(PathBuf, usize), String> {
+        let indices = self.current_indices(color);
+        if indices.is_empty() {
+            return Err(format!(
+                "No {} pages are available.",
+                if color { "Color" } else { "B/W" }
+            ));
+        }
+        let rotations = self.selected_rotations(&indices);
+        let label = if color { "color" } else { "bw" };
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let output =
+            std::env::temp_dir().join(format!("{}_{label}_{stamp}.pdf", file_stem(source)));
+        pdf::export_pages(
+            source,
+            &indices,
+            &rotations,
+            &output,
+            self.pdf_password.as_deref(),
+        )
+        .map_err(|err| {
+            format!(
+                "Could not prepare the {} PDF: {err:#}",
+                label.to_uppercase()
+            )
+        })?;
+        Ok((output, indices.len()))
     }
 
     fn export_to(
@@ -1862,6 +2147,94 @@ impl PdfSplitterApp {
         self.reanalyze();
     }
 
+    fn update_panel_selection(
+        selected: &mut HashSet<usize>,
+        last_selected: &mut Option<usize>,
+        visible: &[&PageInfo],
+        page_index: usize,
+        ctrl: bool,
+        shift: bool,
+    ) {
+        let panel_indices: HashSet<usize> = visible.iter().map(|page| page.source_index).collect();
+        if shift {
+            let anchor = (*last_selected).unwrap_or(page_index);
+            let start = anchor.min(page_index);
+            let end = anchor.max(page_index);
+            if !ctrl {
+                selected.retain(|index| !panel_indices.contains(index));
+            }
+            selected.extend(
+                visible
+                    .iter()
+                    .filter(|page| (start..=end).contains(&page.source_index))
+                    .map(|page| page.source_index),
+            );
+        } else if ctrl {
+            if !selected.insert(page_index) {
+                selected.remove(&page_index);
+            }
+        } else {
+            selected.retain(|index| !panel_indices.contains(index));
+            selected.insert(page_index);
+        }
+        *last_selected = Some(page_index);
+    }
+
+    fn show_page_context_menu(
+        response: egui::Response,
+        source_index: usize,
+        color: bool,
+        page_action: &mut Option<PageContextAction>,
+    ) {
+        response.context_menu(|ui| {
+            if ui.button("👁  Preview").clicked() {
+                *page_action = Some(PageContextAction::Preview(source_index));
+                ui.close_menu();
+            }
+            ui.separator();
+            if ui
+                .button(if color {
+                    "→  Move to B/W"
+                } else {
+                    "←  Move to Color"
+                })
+                .clicked()
+            {
+                *page_action = Some(PageContextAction::Move(source_index, !color));
+                ui.close_menu();
+            }
+            ui.separator();
+            for (label, degrees) in [
+                ("↻  Rotate +90° CW", 90),
+                ("↺  Rotate -90° CCW", -90),
+                ("↕  Rotate 180°", 180),
+            ] {
+                if ui.button(label).clicked() {
+                    *page_action = Some(PageContextAction::Rotate(source_index, degrees));
+                    ui.close_menu();
+                }
+            }
+            if ui.button("⟲  Reset Rotation").clicked() {
+                *page_action = Some(PageContextAction::ResetRotation(source_index));
+                ui.close_menu();
+            }
+            ui.separator();
+            if ui.button("🗑  Delete Selected").clicked() {
+                *page_action = Some(PageContextAction::Delete(source_index));
+                ui.close_menu();
+            }
+            ui.separator();
+            if ui.button("✓  Select All in Panel").clicked() {
+                *page_action = Some(PageContextAction::SelectAll(color));
+                ui.close_menu();
+            }
+            if ui.button("✕  Deselect Panel").clicked() {
+                *page_action = Some(PageContextAction::DeselectAll(color));
+                ui.close_menu();
+            }
+        });
+    }
+
     fn render_page_panel(
         ctx: &egui::Context,
         ui: &mut egui::Ui,
@@ -1881,6 +2254,7 @@ impl PdfSplitterApp {
         range_action: &mut Option<bool>,
         panel_price: f64,
         scroll_target: Option<usize>,
+        palette: UiPalette,
     ) {
         let title = if color {
             "COLOR PAGES"
@@ -1892,193 +2266,412 @@ impl PdfSplitterApp {
             .filter(|page| page.is_color == color && !deleted.contains(&page.source_index))
             .collect();
         let count = visible.len();
-        let (thumb_width, thumb_height, grid_columns) = match zoom_level {
+        let (requested_thumb_width, requested_thumb_height, grid_columns) = match zoom_level {
             "XS" => (90.0, 120.0, 4),
             "S" => (120.0, 160.0, 3),
             "L" => (200.0, 265.0, 2),
             "XL" => (260.0, 345.0, 2),
             _ => (150.0, 200.0, 3),
         };
-        let columns = if view_mode == "List" { 1 } else { grid_columns };
+        let panel_width = ui.available_width();
+        let panel_content_width = (panel_width - 30.0).max(64.0);
+        let columns = if view_mode == "List" {
+            1
+        } else {
+            responsive_grid_columns(panel_width, requested_thumb_width + 12.0, grid_columns)
+        };
+        let cell_width =
+            (panel_content_width - 8.0 * (columns.saturating_sub(1) as f32)) / columns as f32;
+        let thumb_width = if view_mode == "List" {
+            (cell_width - 12.0).max(48.0)
+        } else {
+            (cell_width - 12.0).min(requested_thumb_width).max(48.0)
+        };
+        let thumb_height = requested_thumb_height * (thumb_width / requested_thumb_width);
+        let list_metric_width = (panel_content_width - 74.0).clamp(24.0, 90.0);
+        let cell_height = if view_mode == "List" {
+            88.0
+        } else {
+            thumb_height + 24.0
+        };
 
         let accent = if color {
             egui::Color32::from_rgb(204, 0, 0)
         } else {
             egui::Color32::from_rgb(20, 115, 230)
         };
-        let panel = ui.group(|ui| {
-            ui.horizontal(|ui| {
-                ui.colored_label(accent, if color { "🎨" } else { "◑" });
-                ui.heading(title);
-                ui.label(format!("{count} pages"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.colored_label(accent, format!("₹{panel_price:.2}"));
-                });
-            });
-            ui.horizontal(|ui| {
-                let page_list = ranges_str(visible.iter().map(|page| page.source_index));
-                ui.label(egui::RichText::new(format!("Pages: {page_list}")).weak());
-                if ui
-                    .small_button("⎘")
-                    .on_hover_text("Copy page ranges")
-                    .clicked()
-                {
-                    ctx.copy_text(page_list);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Range:");
-                let response = ui.add(
-                    egui::TextEdit::singleline(range_input)
-                        .desired_width(140.0)
-                        .hint_text("1-5, 10, 20-25"),
+        let panel = egui::Frame::new()
+            .fill(palette.surface)
+            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+            .inner_margin(egui::Margin::ZERO)
+            .show(ui, |ui| {
+                let (accent_bar, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 3.0),
+                    egui::Sense::hover(),
                 );
-                let enter_pressed =
-                    response.lost_focus() && ctx.input(|input| input.key_pressed(egui::Key::Enter));
-                if ui.button("Go").clicked() || enter_pressed {
-                    *range_action = Some(color);
-                }
-            });
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    egui::Grid::new(("page-grid", color))
-                        .num_columns(columns)
-                        .spacing([10.0, 8.0])
-                        .show(ui, |ui| {
-                            for (position, page) in visible.iter().enumerate() {
-                                let texture =
-                                    textures.entry(page.source_index).or_insert_with(|| {
-                                        let image = egui::ColorImage::from_rgba_unmultiplied(
-                                            [page.thumbnail_width, page.thumbnail_height],
-                                            &page.thumbnail_rgba,
-                                        );
-                                        ctx.load_texture(
-                                            format!("page-{}", page.source_index),
-                                            image,
-                                            egui::TextureOptions::LINEAR,
-                                        )
-                                    });
-
-                                ui.vertical(|ui| {
-                                    let image_response = ui.add(
-                                        egui::Image::new((
-                                            texture.id(),
-                                            egui::vec2(thumb_width, thumb_height),
-                                        ))
-                                        .sense(egui::Sense::click_and_drag()),
-                                    );
-                                    if scroll_target == Some(page.source_index) {
-                                        ui.scroll_to_rect(image_response.rect, None);
-                                    }
-                                    if image_response.drag_started() {
-                                        *dragging_page = Some((page.source_index, color));
-                                    }
-                                    if image_response.dragged() {
-                                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                                    }
-                                    let text_response = ui.selectable_label(
-                                        selected.contains(&page.source_index),
-                                        format!(
-                                            "Page {}\nC:{:.1}% I:{:.1}%{}{}",
-                                            page.source_index + 1,
-                                            page.color_percent,
-                                            page.ink_percent,
-                                            if page.manually_classified {
-                                                " Manual"
-                                            } else {
-                                                ""
-                                            },
-                                            if page.rotation_degrees != 0 {
-                                                " Rotated"
-                                            } else {
-                                                ""
-                                            },
-                                        ),
-                                    );
-                                    if image_response.double_clicked()
-                                        || text_response.double_clicked()
-                                    {
-                                        *preview_page = Some(page.source_index);
-                                    } else if image_response.clicked() || text_response.clicked() {
-                                        let (ctrl, shift) = ctx.input(|input| {
-                                            (input.modifiers.ctrl, input.modifiers.shift)
-                                        });
-                                        if shift {
-                                            let anchor =
-                                                (*last_selected).unwrap_or(page.source_index);
-                                            let start = anchor.min(page.source_index);
-                                            let end = anchor.max(page.source_index);
-                                            for candidate in visible.iter().filter(|candidate| {
-                                                (start..=end).contains(&candidate.source_index)
-                                            }) {
-                                                selected.insert(candidate.source_index);
-                                            }
-                                        } else if ctrl {
-                                            if !selected.insert(page.source_index) {
-                                                selected.remove(&page.source_index);
-                                            }
-                                        } else {
-                                            selected.clear();
-                                            selected.insert(page.source_index);
-                                        }
-                                        *last_selected = Some(page.source_index);
-                                    }
-                                    image_response.context_menu(|ui| {
-                                        if ui.button("Preview").clicked() {
-                                            *page_action =
-                                                Some(PageContextAction::Preview(page.source_index));
-                                            ui.close_menu();
-                                        }
-                                        if ui
-                                            .button(if color {
-                                                "Move to B/W"
-                                            } else {
-                                                "Move to Color"
-                                            })
-                                            .clicked()
-                                        {
-                                            *page_action = Some(PageContextAction::Move(
-                                                page.source_index,
-                                                !color,
-                                            ));
-                                            ui.close_menu();
-                                        }
-                                        if ui.button("Rotate 90°").clicked() {
-                                            *page_action = Some(PageContextAction::Rotate(
-                                                page.source_index,
-                                                90,
-                                            ));
-                                            ui.close_menu();
-                                        }
-                                        if ui.button("Rotate -90°").clicked() {
-                                            *page_action = Some(PageContextAction::Rotate(
-                                                page.source_index,
-                                                -90,
-                                            ));
-                                            ui.close_menu();
-                                        }
-                                        if ui.button("Delete").clicked() {
-                                            *page_action =
-                                                Some(PageContextAction::Delete(page.source_index));
-                                            ui.close_menu();
-                                        }
-                                    });
-                                });
-                                if (position + 1) % columns == 0 {
-                                    ui.end_row();
-                                }
-                            }
-                            if count == 0 {
-                                ui.label("No pages in this panel.");
+                ui.painter().rect_filled(accent_bar, 0.0, accent);
+                egui::Frame::new()
+                    .fill(palette.surface)
+                    .inner_margin(egui::Margin::symmetric(10, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.colored_label(accent, if color { "🎨" } else { "◑" });
+                            ui.heading(title);
+                            ui.label(format!("{count} pages"));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.colored_label(accent, format!("₹{panel_price:.2}"));
+                                },
+                            );
+                        });
+                    });
+                ui.separator();
+                egui::Frame::new()
+                    .fill(palette.surface)
+                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let page_list =
+                                ranges_str(visible.iter().map(|page| page.source_index));
+                            ui.label(
+                                egui::RichText::new(format!("Pages: {page_list}"))
+                                    .color(palette.muted),
+                            );
+                            if ui
+                                .small_button("⎘")
+                                .on_hover_text("Copy page ranges")
+                                .clicked()
+                            {
+                                ctx.copy_text(page_list);
                             }
                         });
-                });
-        });
-        if panel.response.hovered() && dragging_page.is_some() {
-            *drop_target = Some(color);
+                        ui.horizontal(|ui| {
+                            ui.label("Range:");
+                            let response = ui.add(
+                                egui::TextEdit::singleline(range_input)
+                                    .desired_width(140.0)
+                                    .hint_text("1-5, 10, 20-25"),
+                            );
+                            let enter_pressed = response.lost_focus()
+                                && ctx.input(|input| input.key_pressed(egui::Key::Enter));
+                            if ui.button("Go").clicked() || enter_pressed {
+                                *range_action = Some(color);
+                            }
+                        });
+                    });
+                egui::Frame::new()
+                    .fill(palette.canvas)
+                    .inner_margin(egui::Margin::symmetric(6, 5))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt(("page-panel-scroll", color))
+                            .max_height(ui.available_height())
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                egui::Grid::new(("page-grid", color))
+                                    .num_columns(columns)
+                                    .spacing([8.0, 8.0])
+                                    .show(ui, |ui| {
+                                        for (position, page) in visible.iter().enumerate() {
+                                            let texture = textures
+                                                .entry(page.source_index)
+                                                .or_insert_with(|| {
+                                                    let image =
+                                                        egui::ColorImage::from_rgba_unmultiplied(
+                                                            [
+                                                                page.thumbnail_width,
+                                                                page.thumbnail_height,
+                                                            ],
+                                                            &page.thumbnail_rgba,
+                                                        );
+                                                    ctx.load_texture(
+                                                        format!("page-{}", page.source_index),
+                                                        image,
+                                                        egui::TextureOptions::LINEAR,
+                                                    )
+                                                });
+                                            let is_selected =
+                                                selected.contains(&page.source_index);
+                                            let card_fill = if is_selected {
+                                                palette.selection
+                                            } else {
+                                                palette.surface
+                                            };
+                                            let card_stroke = if is_selected {
+                                                egui::Color32::from_rgb(20, 115, 230)
+                                            } else {
+                                                palette.border
+                                            };
+                                            let (image_response, text_response) = ui
+                                                .allocate_ui_with_layout(
+                                                    egui::vec2(cell_width, cell_height),
+                                                    egui::Layout::top_down(egui::Align::Center),
+                                                    |ui| {
+                                                        egui::Frame::new()
+                                                            .fill(card_fill)
+                                                            .stroke(egui::Stroke::new(
+                                                                1.0_f32,
+                                                                card_stroke,
+                                                            ))
+                                                            .inner_margin(
+                                                                egui::Margin::symmetric(5, 5),
+                                                            )
+                                                            .show(ui, |ui| {
+                                                        if view_mode == "List" {
+                                                            ui.horizontal(|ui| {
+                                                                let image_response = ui.add(
+                                                                    egui::Image::new((
+                                                                        texture.id(),
+                                                                        egui::vec2(48.0, 64.0),
+                                                                    ))
+                                                                    .sense(
+                                                                        egui::Sense::click_and_drag(),
+                                                                    ),
+                                                                );
+                                                                let text_response = ui
+                                                                    .vertical(|ui| {
+                                                                        let title_response =
+                                                                            ui.selectable_label(
+                                                                                is_selected,
+                                                                                format!(
+                                                                                    "{}  Page {}{}",
+                                                                                    if color {
+                                                                                        "●"
+                                                                                    } else {
+                                                                                        "○"
+                                                                                    },
+                                                                                    page.source_index
+                                                                                        + 1,
+                                                                                    if page.rotation_degrees
+                                                                                        != 0
+                                                                                    {
+                                                                                        format!(
+                                                                                            "  ↻{}°",
+                                                                                            page.rotation_degrees
+                                                                                        )
+                                                                                    } else {
+                                                                                        String::new()
+                                                                                    },
+                                                                                ),
+                                                                            );
+                                                                        ui.label(format!(
+                                                                            "C:{:.1}%  I:{:.1}%{}",
+                                                                            page.color_percent,
+                                                                            page.ink_percent,
+                                                                            if page.manually_classified {
+                                                                                "  Manual"
+                                                                            } else {
+                                                                                ""
+                                                                            },
+                                                                        ));
+                                                                        Self::metric_bar(
+                                                                            ui,
+                                                                            page.color_percent,
+                                                                            list_metric_width,
+                                                                            accent,
+                                                                            palette.metric_background,
+                                                                        );
+                                                                        title_response
+                                                                    })
+                                                                    .inner;
+                                                                (image_response, text_response)
+                                                            })
+                                                            .inner
+                                                        } else {
+                                                            ui.vertical_centered(|ui| {
+                                                                let image_response = ui.add(
+                                                                    egui::Image::new((
+                                                                        texture.id(),
+                                                                        egui::vec2(
+                                                                            thumb_width,
+                                                                            thumb_height - 28.0,
+                                                                        ),
+                                                                    ))
+                                                                    .sense(
+                                                                        egui::Sense::click_and_drag(),
+                                                                    ),
+                                                                );
+                                                                let text_response =
+                                                                    ui.selectable_label(
+                                                                        is_selected,
+                                                                        format!(
+                                                                            "{} Pg {}  C:{:.0}% I:{:.0}%{}{}",
+                                                                            if color { "●" } else { "○" },
+                                                                            page.source_index + 1,
+                                                                            page.color_percent,
+                                                                            page.ink_percent,
+                                                                            if page.manually_classified {
+                                                                                " Manual"
+                                                                            } else {
+                                                                                ""
+                                                                            },
+                                                                            if page.rotation_degrees != 0 {
+                                                                                format!(" ↻{}°", page.rotation_degrees)
+                                                                            } else {
+                                                                                String::new()
+                                                                            },
+                                                                        ),
+                                                                    );
+                                                                Self::metric_bar(
+                                                                    ui,
+                                                                    page.color_percent,
+                                                                    thumb_width - 8.0,
+                                                                    accent,
+                                                                    palette.metric_background,
+                                                                );
+                                                                Self::metric_bar(
+                                                                    ui,
+                                                                    page.ink_percent,
+                                                                    thumb_width - 8.0,
+                                                                    egui::Color32::from_rgb(
+                                                                        110, 110, 110,
+                                                                    ),
+                                                                    palette.metric_background,
+                                                                );
+                                                                (image_response, text_response)
+                                                            })
+                                                            .inner
+                                                        }
+                                                            })
+                                                            .inner
+                                                    },
+                                                )
+                                                .inner;
+
+                                            if scroll_target == Some(page.source_index) {
+                                                ui.scroll_to_rect(image_response.rect, None);
+                                            }
+                                            if image_response.drag_started() {
+                                                *dragging_page = Some((page.source_index, color));
+                                            }
+                                            if image_response.dragged() {
+                                                ui.ctx().set_cursor_icon(
+                                                    egui::CursorIcon::Grabbing,
+                                                );
+                                            }
+                                            if image_response.double_clicked()
+                                                || text_response.double_clicked()
+                                            {
+                                                *preview_page = Some(page.source_index);
+                                            } else if image_response.clicked()
+                                                || text_response.clicked()
+                                            {
+                                                let (ctrl, shift) = ctx.input(|input| {
+                                                    (input.modifiers.ctrl, input.modifiers.shift)
+                                                });
+                                                Self::update_panel_selection(
+                                                    selected,
+                                                    last_selected,
+                                                    &visible,
+                                                    page.source_index,
+                                                    ctrl,
+                                                    shift,
+                                                );
+                                            }
+                                            Self::show_page_context_menu(
+                                                image_response,
+                                                page.source_index,
+                                                color,
+                                                page_action,
+                                            );
+                                            Self::show_page_context_menu(
+                                                text_response,
+                                                page.source_index,
+                                                color,
+                                                page_action,
+                                            );
+                                            if (position + 1) % columns == 0 {
+                                                ui.end_row();
+                                            }
+                                        }
+                                        if count == 0 {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "No {title}.\n\nOpen a PDF to get started."
+                                                ))
+                                                .color(palette.muted),
+                                            );
+                                        }
+                                    });
+                            });
+                    });
+            });
+        if let Some((dragged_page, from_color)) = *dragging_page {
+            if panel.response.hovered() && color != from_color {
+                *drop_target = Some(color);
+                let rect = panel.response.rect.shrink(2.0);
+                let painter = ui.painter();
+                painter.rect_filled(
+                    rect,
+                    2.0,
+                    egui::Color32::from_rgba_unmultiplied(20, 115, 230, 28),
+                );
+                let stroke = egui::Stroke::new(3.0_f32, egui::Color32::from_rgb(20, 115, 230));
+                let corners = [
+                    rect.left_top(),
+                    rect.right_top(),
+                    rect.right_bottom(),
+                    rect.left_bottom(),
+                    rect.left_top(),
+                ];
+                for edge in corners.windows(2) {
+                    painter.line_segment([edge[0], edge[1]], stroke);
+                }
+            }
+            if color == from_color {
+                let selected_count = visible
+                    .iter()
+                    .filter(|page| selected.contains(&page.source_index))
+                    .count();
+                let drag_count = if selected.contains(&dragged_page) {
+                    selected_count
+                } else {
+                    1
+                };
+                if let Some(pointer) = ctx.input(|input| input.pointer.interact_pos()) {
+                    egui::Area::new(egui::Id::new("page-drag-ghost"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(pointer + egui::vec2(16.0, 12.0))
+                        .show(ctx, |ui| {
+                            egui::Frame::new()
+                                .fill(palette.selection)
+                                .stroke(egui::Stroke::new(
+                                    1.0_f32,
+                                    egui::Color32::from_rgb(20, 115, 230),
+                                ))
+                                .inner_margin(egui::Margin::symmetric(10, 7))
+                                .show(ui, |ui| {
+                                    ui.label(format!(
+                                        "{}  {drag_count} page{}",
+                                        if from_color { "🎨" } else { "◑" },
+                                        if drag_count == 1 { "" } else { "s" }
+                                    ));
+                                });
+                        });
+                }
+            }
         }
+    }
+
+    fn metric_bar(
+        ui: &mut egui::Ui,
+        percent: f32,
+        width: f32,
+        fill: egui::Color32,
+        background: egui::Color32,
+    ) {
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(width.max(0.0), 5.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, background);
+        let fill_rect = egui::Rect::from_min_size(
+            rect.min,
+            egui::vec2(
+                rect.width() * (percent / 100.0).clamp(0.0, 1.0),
+                rect.height(),
+            ),
+        );
+        ui.painter().rect_filled(fill_rect, 2.0, fill);
     }
 
     fn show_preview(&mut self, ctx: &egui::Context) {
@@ -2147,6 +2740,59 @@ impl PdfSplitterApp {
     }
 }
 
+fn launch_default_pdf_viewer(output: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        let operation: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+        let file: Vec<u16> = output
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if result as isize <= 32 {
+            Err(format!(
+                "Windows could not open the exported PDF (ShellExecute code {}).",
+                result as isize
+            ))
+        } else {
+            Ok(())
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(output)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("Could not launch the default PDF viewer: {err}"))
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(output)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("Could not launch the default PDF viewer: {err}"))
+    }
+}
+
+fn responsive_grid_columns(panel_width: f32, tile_width: f32, max_columns: usize) -> usize {
+    let usable_width = (panel_width - 30.0).max(64.0);
+    (((usable_width + 8.0) / (tile_width + 8.0)).floor() as usize).clamp(1, max_columns.max(1))
+}
+
 fn file_stem(path: &Path) -> String {
     path.file_stem()
         .and_then(|name| name.to_str())
@@ -2173,12 +2819,26 @@ fn paper_size_names() -> &'static [&'static str] {
 
 impl eframe::App for PdfSplitterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let mut visuals = egui::Visuals::light();
-        visuals.panel_fill = egui::Color32::from_rgb(242, 242, 242);
-        visuals.window_fill = egui::Color32::WHITE;
-        visuals.extreme_bg_color = egui::Color32::WHITE;
-        visuals.selection.bg_fill = egui::Color32::from_rgb(204, 224, 255);
+        let dark_mode = self.config.dark_mode;
+        let palette = UiPalette::for_mode(dark_mode);
+        let mut visuals = if dark_mode {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+        visuals.panel_fill = palette.panel;
+        visuals.window_fill = palette.surface;
+        visuals.extreme_bg_color = palette.canvas;
+        visuals.faint_bg_color = palette.panel;
+        visuals.selection.bg_fill = palette.selection;
+        visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
+        visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(6);
+        visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
         ctx.set_visuals(visuals);
+        ctx.style_mut(|style| {
+            style.spacing.item_spacing = egui::vec2(8.0, 7.0);
+            style.spacing.button_padding = egui::vec2(10.0, 6.0);
+        });
 
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         if close_requested && !self.allow_exit_close {
@@ -2337,15 +2997,15 @@ impl eframe::App for PdfSplitterApp {
         egui::TopBottomPanel::top("toolbar")
             .frame(
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(45, 45, 45))
+                    .fill(palette.toolbar)
                     .inner_margin(egui::Margin::symmetric(10, 5)),
             )
             .show(ctx, |ui| {
                 let visuals = ui.visuals_mut();
                 visuals.override_text_color = Some(egui::Color32::WHITE);
-                visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(60, 60, 60);
-                visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(80, 80, 80);
-                visuals.widgets.active.bg_fill = egui::Color32::from_rgb(90, 90, 90);
+                visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(48, 52, 60);
+                visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(65, 70, 80);
+                visuals.widgets.active.bg_fill = egui::Color32::from_rgb(75, 82, 94);
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
                         egui::Color32::WHITE,
@@ -2391,6 +3051,12 @@ impl eframe::App for PdfSplitterApp {
                     if ui.button("Save Both").clicked() {
                         self.save_both();
                     }
+                    if ui.button("Open Color PDF").clicked() {
+                        self.open_pages_in_default_viewer(Some(true));
+                    }
+                    if ui.button("Open B/W PDF").clicked() {
+                        self.open_pages_in_default_viewer(Some(false));
+                    }
                     if ui.button("Merge PDF").clicked() {
                         self.merge_document();
                     }
@@ -2399,7 +3065,16 @@ impl eframe::App for PdfSplitterApp {
                         self.open_print_dialog();
                     }
                     if ui.button("Settings").clicked() {
-                        self.settings_open = true;
+                        self.open_settings();
+                    }
+                    let theme_label = if dark_mode { "☀ Light" } else { "☾ Dark" };
+                    if ui
+                        .button(theme_label)
+                        .on_hover_text("Switch between light and dark appearance")
+                        .clicked()
+                    {
+                        self.config.dark_mode = !self.config.dark_mode;
+                        self.persist_config();
                     }
                     if ui.button("Help  F1").clicked() {
                         self.help_open = true;
@@ -2422,7 +3097,7 @@ impl eframe::App for PdfSplitterApp {
         egui::TopBottomPanel::top("detection-toolbar")
             .frame(
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(240, 240, 240))
+                    .fill(palette.detection_toolbar)
                     .inner_margin(egui::Margin::symmetric(10, 3)),
             )
             .show(ctx, |ui| {
@@ -2490,24 +3165,26 @@ impl eframe::App for PdfSplitterApp {
             .filter(|page| page.is_color && !self.deleted.contains(&page.source_index))
             .count();
         let bw_count = visible_count.saturating_sub(color_count);
-        let binding = if self.config.binding_enabled {
-            self.binding_type.as_str()
-        } else {
-            "None"
-        };
-        let estimate = self.pricing.calculate(color_count, bw_count, binding);
+        let estimate = self
+            .pricing
+            .calculate(color_count, bw_count, self.binding_type.as_str());
 
         egui::TopBottomPanel::bottom("status")
             .frame(
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(240, 240, 240))
+                    .fill(palette.panel)
                     .inner_margin(egui::Margin::symmetric(10, 4)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&self.status).weak());
                     if let Some(error) = &self.error {
-                        ui.colored_label(egui::Color32::DARK_RED, error);
+                        let error_color = if dark_mode {
+                            egui::Color32::from_rgb(255, 135, 135)
+                        } else {
+                            egui::Color32::DARK_RED
+                        };
+                        ui.colored_label(error_color, error);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -2534,24 +3211,45 @@ impl eframe::App for PdfSplitterApp {
                 });
             });
 
+        let screen_width = ctx.input(|input| input.screen_rect().width());
+        let sidebar_width = (screen_width * 0.16).clamp(112.0, 190.0);
         egui::SidePanel::left("tools-sidebar")
             .resizable(true)
-            .default_width(170.0)
-            .width_range(145.0..=240.0)
+            .default_width(sidebar_width)
+            .width_range(105.0..=220.0)
             .frame(
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(242, 242, 242))
+                    .fill(palette.panel)
                     .inner_margin(egui::Margin::symmetric(8, 8)),
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.heading("MOVE PAGES");
+                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 3.0);
+                    ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
+                    ui.spacing_mut().interact_size.y = 22.0;
+                    ui.style_mut()
+                        .text_styles
+                        .insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
+                    ui.style_mut()
+                        .text_styles
+                        .insert(egui::TextStyle::Button, egui::FontId::proportional(12.0));
+                    let narrow_sidebar = ui.available_width() < 145.0;
+                    ui.label(
+                        egui::RichText::new("MOVE PAGES")
+                            .size(11.0)
+                            .strong()
+                            .color(palette.muted),
+                    );
                     if ui
                         .add_sized(
-                            [ui.available_width(), 26.0],
+                            [ui.available_width(), 22.0],
                             egui::Button::new(
-                                egui::RichText::new("◀  Selected → Color")
-                                    .color(egui::Color32::WHITE),
+                                egui::RichText::new(if narrow_sidebar {
+                                    "→ Color"
+                                } else {
+                                    "Move → Color"
+                                })
+                                .color(egui::Color32::WHITE),
                             )
                             .fill(egui::Color32::from_rgb(204, 0, 0))
                             .stroke(egui::Stroke::NONE),
@@ -2563,10 +3261,14 @@ impl eframe::App for PdfSplitterApp {
                     }
                     if ui
                         .add_sized(
-                            [ui.available_width(), 26.0],
+                            [ui.available_width(), 22.0],
                             egui::Button::new(
-                                egui::RichText::new("▶  Selected → B/W")
-                                    .color(egui::Color32::WHITE),
+                                egui::RichText::new(if narrow_sidebar {
+                                    "→ B/W"
+                                } else {
+                                    "Move → B/W"
+                                })
+                                .color(egui::Color32::WHITE),
                             )
                             .fill(egui::Color32::from_rgb(20, 115, 230))
                             .stroke(egui::Stroke::NONE),
@@ -2577,39 +3279,86 @@ impl eframe::App for PdfSplitterApp {
                         self.reclassify_selected(false);
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("All → Color").clicked() {
+                        if ui
+                            .button(if narrow_sidebar {
+                                "All C"
+                            } else {
+                                "All → Color"
+                            })
+                            .on_hover_text("Move all pages to Color")
+                            .clicked()
+                        {
                             self.move_all_to(true);
                         }
-                        if ui.button("All → B/W").clicked() {
+                        if ui
+                            .button(if narrow_sidebar {
+                                "All B/W"
+                            } else {
+                                "All → B/W"
+                            })
+                            .on_hover_text("Move all pages to B/W")
+                            .clicked()
+                        {
                             self.move_all_to(false);
                         }
                     });
 
                     ui.separator();
-                    ui.heading("EDIT");
+                    ui.label(
+                        egui::RichText::new("EDIT")
+                            .size(11.0)
+                            .strong()
+                            .color(palette.muted),
+                    );
                     if ui.button("↩ Undo  Ctrl+Z").clicked() {
                         self.undo();
                     }
                     if ui
-                        .button("🗑 Delete Selected")
+                        .button(if narrow_sidebar {
+                            "🗑 Delete"
+                        } else {
+                            "🗑 Delete Selected"
+                        })
                         .on_hover_text("Delete selected pages")
                         .clicked()
                     {
                         self.delete_selected();
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Swap Panels").clicked() {
+                        if ui
+                            .button(if narrow_sidebar {
+                                "Swap"
+                            } else {
+                                "Swap Panels"
+                            })
+                            .on_hover_text("Swap Color and B/W panels")
+                            .clicked()
+                        {
                             self.swap_panels();
                         }
-                        if ui.button("Sort Pages").clicked() {
+                        if ui
+                            .button(if narrow_sidebar { "Sort" } else { "Sort Pages" })
+                            .on_hover_text("Sort pages by page number")
+                            .clicked()
+                        {
                             self.sort_pages();
                         }
                     });
                     ui.horizontal(|ui| {
-                        if ui.button("↻ +90°").clicked() {
+                        if ui
+                            .button(if narrow_sidebar { "+90°" } else { "↻ +90°" })
+                            .clicked()
+                        {
                             self.rotate_selected(90);
                         }
-                        if ui.button("↺ −90°").clicked() {
+                        if ui
+                            .button(if narrow_sidebar {
+                                "−90°"
+                            } else {
+                                "↺ −90°"
+                            })
+                            .clicked()
+                        {
                             self.rotate_selected(-90);
                         }
                     });
@@ -2621,15 +3370,34 @@ impl eframe::App for PdfSplitterApp {
                             self.reset_selected_rotation();
                         }
                     });
-                    if ui.button("Select All").clicked() {
+                    if ui
+                        .button(if narrow_sidebar {
+                            "Select"
+                        } else {
+                            "Select All"
+                        })
+                        .clicked()
+                    {
                         self.select_all();
                     }
-                    if ui.button("Clear Selection").clicked() {
+                    if ui
+                        .button(if narrow_sidebar {
+                            "Clear"
+                        } else {
+                            "Clear Selection"
+                        })
+                        .clicked()
+                    {
                         self.selected.clear();
                     }
 
                     ui.separator();
-                    ui.heading("JUMP TO PAGE");
+                    ui.label(
+                        egui::RichText::new("JUMP TO PAGE")
+                            .size(11.0)
+                            .strong()
+                            .color(palette.muted),
+                    );
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.jump_input)
@@ -2642,22 +3410,36 @@ impl eframe::App for PdfSplitterApp {
                     });
 
                     ui.separator();
-                    ui.heading("PRINT");
-                    if ui.button("🖨 Color Only").clicked() {
+                    ui.label(
+                        egui::RichText::new("PRINT")
+                            .size(11.0)
+                            .strong()
+                            .color(palette.muted),
+                    );
+                    if ui.button("Color Only").clicked() {
                         self.print_mode = "Color only".into();
                         self.open_print_dialog();
                     }
-                    if ui.button("🖨 B/W Only").clicked() {
+                    if ui.button("B/W Only").clicked() {
                         self.print_mode = "B/W only".into();
                         self.open_print_dialog();
                     }
-                    if ui.button("🖨 Print Both  Ctrl+P").clicked() {
+                    if ui
+                        .button("Print Both")
+                        .on_hover_text("Print both panels (Ctrl+P)")
+                        .clicked()
+                    {
                         self.print_mode = "Both".into();
                         self.open_print_dialog();
                     }
 
                     ui.separator();
-                    ui.heading("PAPER TYPE");
+                    ui.label(
+                        egui::RichText::new("PAPER TYPE")
+                            .size(11.0)
+                            .strong()
+                            .color(palette.muted),
+                    );
                     egui::ComboBox::from_id_salt("paper-type")
                         .selected_text(&self.pricing.active_mode)
                         .width(ui.available_width())
@@ -2670,12 +3452,25 @@ impl eframe::App for PdfSplitterApp {
                                 );
                             }
                         });
-                    if ui.button("⚙ Manage Price Modes").clicked() {
+                    if ui
+                        .button(if narrow_sidebar {
+                            "⚙ Prices"
+                        } else {
+                            "⚙ Manage Price Modes"
+                        })
+                        .on_hover_text("Manage price modes")
+                        .clicked()
+                    {
                         self.open_price_editor();
                     }
 
                     ui.separator();
-                    ui.heading("BINDING");
+                    ui.label(
+                        egui::RichText::new("BINDING")
+                            .size(11.0)
+                            .strong()
+                            .color(palette.muted),
+                    );
                     egui::ComboBox::from_id_salt("binding-type")
                         .selected_text(&self.binding_type)
                         .width(ui.available_width())
@@ -2684,20 +3479,50 @@ impl eframe::App for PdfSplitterApp {
                                 ui.selectable_value(&mut self.binding_type, name.clone(), name);
                             }
                         });
-                    if ui.button("⚙ Binding Prices").clicked() {
+                    if ui
+                        .button(if narrow_sidebar {
+                            "⚙ Prices"
+                        } else {
+                            "⚙ Binding Prices"
+                        })
+                        .on_hover_text("Edit binding prices")
+                        .clicked()
+                    {
                         self.open_binding_editor();
                     }
 
                     ui.separator();
-                    ui.heading("OPEN IN VIEWER");
-                    if ui.button("📄 Open Both PDFs").clicked() {
+                    ui.label(
+                        egui::RichText::new("OPEN IN VIEWER")
+                            .size(11.0)
+                            .strong()
+                            .color(palette.muted),
+                    );
+                    if ui
+                        .button(if narrow_sidebar {
+                            "📄 Open Both"
+                        } else {
+                            "📄 Open Both PDFs"
+                        })
+                        .clicked()
+                    {
                         self.open_pages_in_default_viewer(None);
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Open Color").clicked() {
+                        if ui
+                            .button(if narrow_sidebar {
+                                "Color"
+                            } else {
+                                "Open Color"
+                            })
+                            .clicked()
+                        {
                             self.open_pages_in_default_viewer(Some(true));
                         }
-                        if ui.button("Open B/W").clicked() {
+                        if ui
+                            .button(if narrow_sidebar { "B/W" } else { "Open B/W" })
+                            .clicked()
+                        {
                             self.open_pages_in_default_viewer(Some(false));
                         }
                     });
@@ -2744,7 +3569,7 @@ impl eframe::App for PdfSplitterApp {
                     &mut columns[0],
                     &self.pages,
                     &mut self.selected,
-                    &mut self.last_selected,
+                    &mut self.last_selected[0],
                     &mut self.textures,
                     true,
                     &self.deleted,
@@ -2758,13 +3583,14 @@ impl eframe::App for PdfSplitterApp {
                     &mut range_action,
                     color_price,
                     self.jump_target,
+                    palette,
                 );
                 Self::render_page_panel(
                     ctx,
                     &mut columns[1],
                     &self.pages,
                     &mut self.selected,
-                    &mut self.last_selected,
+                    &mut self.last_selected[1],
                     &mut self.textures,
                     false,
                     &self.deleted,
@@ -2778,6 +3604,7 @@ impl eframe::App for PdfSplitterApp {
                     &mut range_action,
                     bw_price,
                     self.jump_target,
+                    palette,
                 );
             });
             self.jump_target = None;
@@ -2836,12 +3663,39 @@ impl eframe::App for PdfSplitterApp {
                     }
                     self.rotate_selected(degrees);
                 }
+                PageContextAction::ResetRotation(index) => {
+                    if !self.selected.contains(&index) {
+                        self.selected.clear();
+                        self.selected.insert(index);
+                    }
+                    self.reset_selected_rotation();
+                }
                 PageContextAction::Delete(index) => {
                     if !self.selected.contains(&index) {
                         self.selected.clear();
                         self.selected.insert(index);
                     }
                     self.delete_selected();
+                }
+                PageContextAction::SelectAll(color) => {
+                    self.selected.extend(
+                        self.pages
+                            .iter()
+                            .filter(|page| {
+                                page.is_color == color && !self.deleted.contains(&page.source_index)
+                            })
+                            .map(|page| page.source_index),
+                    );
+                }
+                PageContextAction::DeselectAll(color) => {
+                    let panel_indices: HashSet<usize> = self
+                        .pages
+                        .iter()
+                        .filter(|page| page.is_color == color)
+                        .map(|page| page.source_index)
+                        .collect();
+                    self.selected.retain(|index| !panel_indices.contains(index));
+                    self.last_selected[usize::from(!color)] = None;
                 }
             }
         }
@@ -2920,6 +3774,36 @@ mod tests {
 
         assert_eq!(app.selected, [0, 1, 2].into_iter().collect());
         assert!(app.range_input[0].is_empty());
+    }
+
+    #[test]
+    fn cancelling_settings_restores_all_default_controls() {
+        let mut app = PdfSplitterApp::default();
+        let defaults = app.config.clone();
+        app.open_settings();
+        app.config.default_paper = "Letter".into();
+        app.config.detection_quality = 1.0;
+        app.config.zoom_level = "XL".into();
+        app.config.view_mode = "List".into();
+        app.zoom_level = "XL".into();
+        app.view_mode = "List".into();
+        app.pricing.active_mode = "Custom".into();
+
+        app.cancel_settings();
+
+        assert_eq!(app.config.default_paper, defaults.default_paper);
+        assert_eq!(app.config.detection_quality, defaults.detection_quality);
+        assert_eq!(app.zoom_level, defaults.zoom_level);
+        assert_eq!(app.view_mode, defaults.view_mode);
+        assert_eq!(app.pricing.active_mode, defaults.pricing.active_mode);
+        assert!(!app.settings_open);
+    }
+
+    #[test]
+    fn page_grid_reduces_columns_as_panel_width_shrinks() {
+        assert_eq!(responsive_grid_columns(600.0, 150.0, 3), 3);
+        assert_eq!(responsive_grid_columns(400.0, 150.0, 3), 2);
+        assert_eq!(responsive_grid_columns(200.0, 150.0, 3), 1);
     }
 
     #[test]

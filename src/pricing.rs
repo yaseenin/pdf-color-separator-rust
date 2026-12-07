@@ -113,4 +113,10 @@ mod tests {
         assert_eq!(settings.binding_cost(250, "Spiral Binding"), 180.0);
         assert_eq!(settings.binding_cost(251, "Spiral Binding"), 180.0);
     }
+
+    #[test]
+    fn total_includes_cost_for_the_selected_binding_type() {
+        let settings = PricingSettings::default();
+        assert_eq!(settings.calculate(0, 20, "Soft Binding"), 100.0);
+    }
 }
