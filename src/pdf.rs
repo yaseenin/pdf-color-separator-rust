@@ -22,6 +22,22 @@ pub struct PageInfo {
 }
 
 pub fn analyze_pdf(path: &Path, settings: DetectionSettings, detection_quality: f32) -> Result<Vec<PageInfo>> {
+    use std::sync::atomic::AtomicBool;
+    analyze_pdf_with_progress(path, settings, detection_quality, &AtomicBool::new(false), |_| {})
+}
+
+pub fn analyze_pdf_with_progress<F>(
+    path: &Path,
+    settings: DetectionSettings,
+    detection_quality: f32,
+    cancelled: &std::sync::atomic::AtomicBool,
+    mut progress: F,
+) -> Result<Vec<PageInfo>>
+where
+    F: FnMut(usize, usize),
+{
+    use std::sync::atomic::Ordering;
+
     let bindings = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path("./"))
         .or_else(|_| Pdfium::bind_to_system_library())
         .map_err(|e| anyhow!("Could not load PDFium. Place pdfium.dll beside the app. Details: {e}"))?;
@@ -29,8 +45,12 @@ pub fn analyze_pdf(path: &Path, settings: DetectionSettings, detection_quality: 
     let document = pdfium.load_pdf_from_file(path, None)
         .with_context(|| format!("Could not open PDF: {}", path.display()))?;
 
-    let mut result = Vec::with_capacity(document.pages().len() as usize);
+    let total = document.pages().len() as usize;
+    let mut result = Vec::with_capacity(total);
     for (index, page) in document.pages().iter().enumerate() {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(anyhow!("Analysis cancelled."));
+        }
         let detection_image = page
             .render_with_config(&PdfRenderConfig::new().scale_page_by_factor(detection_quality.clamp(0.1, 1.0)))
             .with_context(|| format!("Could not render page {}", index + 1))?
@@ -51,6 +71,10 @@ pub fn analyze_pdf(path: &Path, settings: DetectionSettings, detection_quality: 
             thumbnail_width: thumb.width() as usize,
             thumbnail_height: thumb.height() as usize,
         });
+        progress(index + 1, total);
+    }
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(anyhow!("Analysis cancelled."));
     }
     Ok(result)
 }
