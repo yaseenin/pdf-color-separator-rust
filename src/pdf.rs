@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Context, Result};
 use image::{imageops, RgbImage};
-use lopdf::Document as PdfObjectDocument;
+use lopdf::{Document as PdfObjectDocument, Object};
+use std::collections::HashMap;
 use pdfium_render::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -57,7 +58,12 @@ pub fn analyze_pdf(path: &Path, settings: DetectionSettings) -> Result<Vec<PageI
 
 /// Writes selected original pages without rasterizing them.
 /// Indices are zero-based, matching the Python application's internal numbering.
-pub fn export_pages(source: &Path, selected_indices: &[usize], output: &Path) -> Result<()> {
+pub fn export_pages(
+    source: &Path,
+    selected_indices: &[usize],
+    rotations: &HashMap<usize, i32>,
+    output: &Path,
+) -> Result<()> {
     if selected_indices.is_empty() { return Err(anyhow!("There are no pages to export.")); }
 
     let mut document = PdfObjectDocument::load(source)
@@ -69,6 +75,18 @@ pub fn export_pages(source: &Path, selected_indices: &[usize], output: &Path) ->
     selected.sort_unstable();
     selected.dedup();
     if selected.is_empty() { return Err(anyhow!("None of the selected pages exist in the source PDF.")); }
+
+    // Apply user rotations to the original page objects before removing
+    // unselected pages. This keeps the output vector-based.
+    for (source_index, degrees) in rotations {
+        let normalized = degrees.rem_euclid(360);
+        if normalized != 0 && *source_index < page_count {
+            let page_number = (*source_index + 1) as u32;
+            if let Some(page_id) = document.get_pages().get(&page_number).copied() {
+                document.get_dictionary_mut(page_id)?.set("Rotate", Object::Integer(normalized as i64));
+            }
+        }
+    }
 
     let keep: std::collections::BTreeSet<u32> =
         selected.iter().map(|index| (*index + 1) as u32).collect();
