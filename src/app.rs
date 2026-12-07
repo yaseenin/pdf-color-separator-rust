@@ -1,3 +1,4 @@
+use crate::config::AppConfig;
 use crate::detection::DetectionSettings;
 use crate::pdf::{self, PageInfo};
 use crate::pricing::PricingSettings;
@@ -28,12 +29,15 @@ pub struct PdfSplitterApp {
     textures: HashMap<usize, egui::TextureHandle>,
     detection: DetectionSettings,
     pricing: PricingSettings,
+    config: AppConfig,
+    binding_type: String,
     status: String,
     error: Option<String>,
 }
 
 impl Default for PdfSplitterApp {
     fn default() -> Self {
+        let config = AppConfig::load();
         Self {
             source_path: None,
             pages: Vec::new(),
@@ -42,8 +46,10 @@ impl Default for PdfSplitterApp {
             undo_stack: Vec::new(),
             range_input: String::new(),
             textures: HashMap::new(),
-            detection: DetectionSettings::default(),
-            pricing: PricingSettings::default(),
+            detection: config.detection,
+            pricing: config.pricing.clone(),
+            binding_type: config.default_binding.clone(),
+            config,
             status: "Open a PDF to begin.".into(),
             error: None,
         }
@@ -68,7 +74,9 @@ impl PdfSplitterApp {
                 let total = pages.len();
                 let color = pages.iter().filter(|p| p.is_color).count();
                 let bw = total.saturating_sub(color);
+                let recent_path = path.to_string_lossy().to_string();
                 self.source_path = Some(path);
+                self.config.remember_file(&recent_path);
                 self.pages = pages;
                 self.selected.clear();
                 self.deleted.clear();
@@ -86,6 +94,15 @@ impl PdfSplitterApp {
     fn reanalyze(&mut self) {
         if let Some(path) = self.source_path.clone() {
             self.open_path(path);
+        }
+    }
+
+    fn persist_config(&mut self) {
+        self.config.detection = self.detection;
+        self.config.pricing = self.pricing.clone();
+        self.config.default_binding = self.binding_type.clone();
+        if let Err(err) = self.config.save() {
+            self.error = Some(format!("Could not save settings: {err:#}"));
         }
     }
 
@@ -385,6 +402,15 @@ impl eframe::App for PdfSplitterApp {
                 if ui.button("Open PDF").clicked() {
                     self.open_dialog();
                 }
+                egui::ComboBox::from_label("Recent")
+                    .selected_text("Recent files")
+                    .show_ui(ui, |ui| {
+                        for path in self.config.recent_files.clone() {
+                            if ui.selectable_label(false, &path).clicked() {
+                                self.open_path(PathBuf::from(path));
+                            }
+                        }
+                    });
                 if ui.button("Re-analyze").clicked() {
                     self.reanalyze();
                 }
@@ -501,10 +527,34 @@ impl eframe::App for PdfSplitterApp {
             });
 
             ui.separator();
-            let estimate = self.pricing.calculate(color_count, bw_count, "None");
-            ui.label(format!(
-                "Current default estimate (Regular Paper, no binding): ₹{estimate:.2}"
-            ));
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_label("Price mode")
+                    .selected_text(&self.pricing.active_mode)
+                    .show_ui(ui, |ui| {
+                        for name in self.pricing.modes.keys() {
+                            ui.selectable_value(&mut self.pricing.active_mode, name.clone(), name);
+                        }
+                    });
+                egui::ComboBox::from_label("Binding")
+                    .selected_text(&self.binding_type)
+                    .show_ui(ui, |ui| {
+                        for name in self.pricing.binding_prices.keys() {
+                            ui.selectable_value(&mut self.binding_type, name.clone(), name);
+                        }
+                    });
+                let estimate = self.pricing.calculate(color_count, bw_count, &self.binding_type);
+                ui.label(format!("Estimated total: ₹{estimate:.2}"));
+            });
         });
+    }
+}
+
+
+impl Drop for PdfSplitterApp {
+    fn drop(&mut self) {
+        self.config.detection = self.detection;
+        self.config.pricing = self.pricing.clone();
+        self.config.default_binding = self.binding_type.clone();
+        let _ = self.config.save();
     }
 }
