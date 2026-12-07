@@ -21,9 +21,9 @@ pub struct AppConfig {
     pub grayscale_bw: bool,
     pub auto_save_settings: bool,
     pub default_binding: String,
-    pub binding_enabled: bool,
     pub zoom_level: String,
     pub view_mode: String,
+    pub dark_mode: bool,
 }
 
 impl Default for AppConfig {
@@ -42,9 +42,9 @@ impl Default for AppConfig {
             grayscale_bw: true,
             auto_save_settings: true,
             default_binding: "None".into(),
-            binding_enabled: false,
             zoom_level: "M".into(),
             view_mode: "Grid".into(),
+            dark_mode: false,
         }
     }
 }
@@ -87,7 +87,8 @@ impl AppConfig {
             config.detection.pixel_ratio_threshold = value as f32 / 100.0;
         }
         if let Some(recent) = root.get("recent").and_then(Value::as_array) {
-            config.recent_files = recent.iter()
+            config.recent_files = recent
+                .iter()
                 .filter_map(Value::as_str)
                 .take(8)
                 .map(str::to_string)
@@ -125,9 +126,6 @@ impl AppConfig {
         if let Some(value) = settings.get("auto_save_settings").and_then(Value::as_bool) {
             config.auto_save_settings = value;
         }
-        if let Some(value) = settings.get("binding_enabled").and_then(Value::as_bool) {
-            config.binding_enabled = value;
-        }
         if let Some(value) = settings.get("default_binding").and_then(Value::as_str) {
             config.default_binding = value.to_string();
         }
@@ -152,9 +150,18 @@ impl AppConfig {
             for (name, values) in modes {
                 let defaults = PriceMode::default();
                 let mode = PriceMode {
-                    color_price: values.get("color_price").and_then(Value::as_f64).unwrap_or(defaults.color_price),
-                    bw_price_first_10: values.get("bw_price_first_10").and_then(Value::as_f64).unwrap_or(defaults.bw_price_first_10),
-                    bw_price_after_10: values.get("bw_price_after_10").and_then(Value::as_f64).unwrap_or(defaults.bw_price_after_10),
+                    color_price: values
+                        .get("color_price")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(defaults.color_price),
+                    bw_price_first_10: values
+                        .get("bw_price_first_10")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(defaults.bw_price_first_10),
+                    bw_price_after_10: values
+                        .get("bw_price_after_10")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(defaults.bw_price_after_10),
                 };
                 config.pricing.modes.insert(name.clone(), mode);
             }
@@ -200,8 +207,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dark_mode_setting_defaults_off_and_round_trips() {
+        let legacy: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.dark_mode);
+
+        let mut config = AppConfig::default();
+        config.dark_mode = true;
+        let restored: AppConfig =
+            serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
+        assert!(restored.dark_mode);
+    }
+
+    #[test]
     fn migrates_original_python_price_modes_and_binding_bands() {
-        let old: Value = serde_json::from_str(r#"{
+        let old: Value = serde_json::from_str(
+            r#"{
             "sat": 0.12,
             "px": 0.5,
             "recent": ["one.pdf"],
@@ -224,7 +244,9 @@ mod tests {
                     }
                 }
             }
-        }"#).unwrap();
+        }"#,
+        )
+        .unwrap();
 
         let config = AppConfig::from_python_v4(&old);
         assert_eq!(config.detection.pixel_ratio_threshold, 0.005);
