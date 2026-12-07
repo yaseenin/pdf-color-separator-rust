@@ -61,6 +61,15 @@ pub struct PdfSplitterApp {
     color_printer: String,
     bw_printer: String,
     copies: u32,
+    paper_size: String,
+    paper_orientation: String,
+    custom_paper_width: String,
+    custom_paper_height: String,
+    scale_mode: String,
+    custom_scale_percent: String,
+    duplex_mode: String,
+    collate_copies: bool,
+    grayscale_bw: bool,
     print_sender: Sender<String>,
     print_receiver: Receiver<String>,
     analysis_sender: Sender<AnalysisMessage>,
@@ -107,6 +116,15 @@ impl Default for PdfSplitterApp {
             color_printer: String::new(),
             bw_printer: String::new(),
             copies: 1,
+            paper_size: config.default_paper.clone(),
+            paper_orientation: config.default_orientation.clone(),
+            custom_paper_width: "8.5".into(),
+            custom_paper_height: "11".into(),
+            scale_mode: config.default_scale.clone(),
+            custom_scale_percent: "100".into(),
+            duplex_mode: "Single-sided".into(),
+            collate_copies: true,
+            grayscale_bw: config.grayscale_bw,
             print_sender,
             print_receiver,
             analysis_sender,
@@ -222,6 +240,10 @@ impl PdfSplitterApp {
         if self.bw_printer.is_empty() || !self.printers.contains(&self.bw_printer) {
             self.bw_printer = first;
         }
+        self.paper_size = self.config.default_paper.clone();
+        self.paper_orientation = self.config.default_orientation.clone();
+        self.scale_mode = self.config.default_scale.clone();
+        self.grayscale_bw = self.config.grayscale_bw;
         self.print_dialog_open = true;
     }
 
@@ -239,7 +261,45 @@ impl PdfSplitterApp {
         let bw_printer = self.bw_printer.clone();
         let copies = self.copies.max(1);
         let cleanup_delay = self.config.cleanup_delay_seconds;
+        let paper_size = self.paper_size.clone();
+        let paper_orientation = self.paper_orientation.clone();
+        let custom_width = self.custom_paper_width.parse::<f64>().unwrap_or(8.5);
+        let custom_height = self.custom_paper_height.parse::<f64>().unwrap_or(11.0);
+        let scale_mode = self.scale_mode.clone();
+        let custom_scale_percent = self.custom_scale_percent.parse::<f64>().unwrap_or(100.0);
         let sender = self.print_sender.clone();
+        let paper_dimensions = match paper_size.as_str() {
+            "Letter (8.5×11\")" => (8.5, 11.0),
+            "Legal (8.5×14\")" => (8.5, 14.0),
+            "Tabloid (11×17\")" => (11.0, 17.0),
+            "A3 (297×420mm)" => (11.69, 16.54),
+            "A4 (210×297mm)" => (8.27, 11.69),
+            "A5 (148×210mm)" => (5.83, 8.27),
+            "A6 (105×148mm)" => (4.13, 5.83),
+            "B4 (257×364mm)" => (10.12, 14.33),
+            "B5 (176×250mm)" => (6.93, 9.84),
+            "Executive (7.25×10.5\")" => (7.25, 10.5),
+            "Statement (5.5×8.5\")" => (5.5, 8.5),
+            "Custom..." => (custom_width, custom_height),
+            _ => (8.27, 11.69),
+        };
+        if !paper_dimensions.0.is_finite() || !paper_dimensions.1.is_finite()
+            || paper_dimensions.0 <= 0.0 || paper_dimensions.1 <= 0.0 {
+            self.error = Some("Enter valid positive custom paper dimensions in inches.".into());
+            return;
+        }
+        let layout = pdf::PrintLayout {
+            paper_width_inches: paper_dimensions.0,
+            paper_height_inches: paper_dimensions.1,
+            orientation: paper_orientation,
+            scale_mode,
+            custom_scale_percent,
+        };
+        self.config.default_paper = self.paper_size.clone();
+        self.config.default_orientation = self.paper_orientation.clone();
+        self.config.default_scale = self.scale_mode.clone();
+        self.config.grayscale_bw = self.grayscale_bw;
+        self.persist_config();
         self.print_dialog_open = false;
         self.status = "Preparing print job(s)...".into();
 
@@ -265,7 +325,7 @@ impl PdfSplitterApp {
                 let temp_path = std::env::temp_dir().join(format!(
                     "pdf-color-splitter-{timestamp}-{index}.pdf"
                 ));
-                match pdf::export_pages(&source, pages, rotations, &temp_path) {
+                match pdf::export_print_pages(&source, pages, rotations, &temp_path, &layout) {
                     Ok(()) => {
                         match print::send_to_printer(&temp_path, printer_name, copies) {
                             Ok(()) => messages.push(format!("Sent {kind} to {printer_name}")),
@@ -295,7 +355,7 @@ impl PdfSplitterApp {
         let mut open = true;
         egui::Window::new("Print Settings")
             .open(&mut open)
-            .resizable(false)
+            .resizable(true)
             .show(ctx, |ui| {
                 egui::ComboBox::from_label("What to print")
                     .selected_text(&self.print_mode)
@@ -320,7 +380,65 @@ impl PdfSplitterApp {
                         }
                     });
                 ui.add(egui::Slider::new(&mut self.copies, 1..=999).text("Copies"));
-                ui.label("Paper size, scaling and duplex currently use the printer driver's defaults.");
+                ui.separator();
+                ui.heading("Paper & orientation");
+                egui::ComboBox::from_label("Paper size")
+                    .selected_text(&self.paper_size)
+                    .show_ui(ui, |ui| {
+                        for paper in [
+                            "Letter (8.5×11\")", "Legal (8.5×14\")", "Tabloid (11×17\")",
+                            "A3 (297×420mm)", "A4 (210×297mm)", "A5 (148×210mm)",
+                            "A6 (105×148mm)", "B4 (257×364mm)", "B5 (176×250mm)",
+                            "Executive (7.25×10.5\")", "Statement (5.5×8.5\")", "Custom...",
+                        ] {
+                            ui.selectable_value(&mut self.paper_size, paper.into(), paper);
+                        }
+                    });
+                egui::ComboBox::from_label("Orientation")
+                    .selected_text(&self.paper_orientation)
+                    .show_ui(ui, |ui| {
+                        for value in ["Portrait", "Landscape", "Auto"] {
+                            ui.selectable_value(&mut self.paper_orientation, value.into(), value);
+                        }
+                    });
+                if self.paper_size == "Custom..." {
+                    ui.horizontal(|ui| {
+                        ui.label("Width (in)");
+                        ui.text_edit_singleline(&mut self.custom_paper_width);
+                        ui.label("Height (in)");
+                        ui.text_edit_singleline(&mut self.custom_paper_height);
+                    });
+                }
+                ui.separator();
+                ui.heading("Scaling");
+                egui::ComboBox::from_label("Scale mode")
+                    .selected_text(&self.scale_mode)
+                    .show_ui(ui, |ui| {
+                        for value in [
+                            "Fit to Page", "Actual Size (100%)", "Shrink to Fit",
+                            "Fill Page (Crop)", "Custom %...",
+                        ] {
+                            ui.selectable_value(&mut self.scale_mode, value.into(), value);
+                        }
+                    });
+                if self.scale_mode == "Custom %..." {
+                    ui.horizontal(|ui| {
+                        ui.label("Zoom (%)");
+                        ui.text_edit_singleline(&mut self.custom_scale_percent);
+                    });
+                }
+                ui.separator();
+                ui.heading("Print options");
+                egui::ComboBox::from_label("Duplex")
+                    .selected_text(&self.duplex_mode)
+                    .show_ui(ui, |ui| {
+                        for value in ["Single-sided", "Long-edge flip", "Short-edge flip"] {
+                            ui.selectable_value(&mut self.duplex_mode, value.into(), value);
+                        }
+                    });
+                ui.checkbox(&mut self.grayscale_bw, "Force grayscale for B/W job");
+                ui.checkbox(&mut self.collate_copies, "Collate copies");
+                ui.label("Paper size and scaling are applied to the generated PDF. Duplex, collation, and grayscale may still depend on printer-driver support.");
                 ui.horizontal(|ui| {
                     if ui.button("Print Now").clicked() {
                         self.start_print();
