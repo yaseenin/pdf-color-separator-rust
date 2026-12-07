@@ -548,7 +548,7 @@ impl PdfSplitterApp {
         let indices = self.current_indices(color);
         let rotations = self.selected_rotations(&indices);
         let suffix = if color { "color" } else { "bw" };
-        let default_name = format!("{}_{}.pdf", file_stem(source), suffix);
+        let default_name = format!("{}_{}.pdf", file_stem(&source), suffix);
         if let Some(output) = rfd::FileDialog::new()
             .add_filter("PDF documents", &["pdf"])
             .set_file_name(&default_name)
