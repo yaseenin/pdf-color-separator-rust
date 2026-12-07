@@ -3,7 +3,6 @@ name = "pdf-color-splitter"
 version = "0.1.0"
 edition = "2021"
 description = "Rust desktop migration of PDF Color Splitter v4"
-license = "MIT"
 
 [dependencies]
 anyhow = "1.0"
