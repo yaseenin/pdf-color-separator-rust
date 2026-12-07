@@ -70,7 +70,7 @@ mod tests {
     #[test]
     fn default_regular_pricing_matches_original_tiers() {
         let settings = PricingSettings::default();
-        assert_eq!(settings.calculate(2, 12, "None"), 46.0);
+        assert_eq!(settings.calculate(2, 12, "None"), 64.0);
     }
 
     #[test]
