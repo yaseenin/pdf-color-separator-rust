@@ -23,6 +23,7 @@ pub struct PdfSplitterApp {
     source_path: Option<PathBuf>,
     pages: Vec<PageInfo>,
     selected: HashSet<usize>,
+    last_selected: Option<usize>,
     deleted: HashSet<usize>,
     undo_stack: Vec<WorkspaceSnapshot>,
     range_input: String,
@@ -45,6 +46,7 @@ impl Default for PdfSplitterApp {
             source_path: None,
             pages: Vec::new(),
             selected: HashSet::new(),
+            last_selected: None,
             deleted: HashSet::new(),
             undo_stack: Vec::new(),
             range_input: String::new(),
@@ -338,6 +340,7 @@ impl PdfSplitterApp {
         ui: &mut egui::Ui,
         pages: &[PageInfo],
         selected: &mut HashSet<usize>,
+        last_selected: &mut Option<usize>,
         textures: &mut HashMap<usize, egui::TextureHandle>,
         color: bool,
         deleted: &HashSet<usize>,
@@ -383,9 +386,27 @@ impl PdfSplitterApp {
                         if image_response.double_clicked() || text_response.double_clicked() {
                             *preview_page = Some(page.source_index);
                         } else if image_response.clicked() || text_response.clicked() {
-                            if !selected.insert(page.source_index) {
-                                selected.remove(&page.source_index);
+                            let (ctrl, shift) = ctx.input(|input| (input.modifiers.ctrl, input.modifiers.shift));
+                            if shift {
+                                let anchor = last_selected.unwrap_or(page.source_index);
+                                let start = anchor.min(page.source_index);
+                                let end = anchor.max(page.source_index);
+                                for candidate in pages.iter().filter(|candidate| {
+                                    candidate.is_color == color
+                                        && !deleted.contains(&candidate.source_index)
+                                        && (start..=end).contains(&candidate.source_index)
+                                }) {
+                                    selected.insert(candidate.source_index);
+                                }
+                            } else if ctrl {
+                                if !selected.insert(page.source_index) {
+                                    selected.remove(&page.source_index);
+                                }
+                            } else {
+                                selected.clear();
+                                selected.insert(page.source_index);
                             }
+                            *last_selected = Some(page.source_index);
                         }
                     });
                     ui.separator();
@@ -461,6 +482,41 @@ fn file_stem(path: &Path) -> String {
 
 impl eframe::App for PdfSplitterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let (ctrl_o, ctrl_s, ctrl_shift_s, ctrl_z, ctrl_r, delete, select_all, move_selected, escape, space) =
+            ctx.input(|input| (
+                input.modifiers.ctrl && input.key_pressed(egui::Key::O),
+                input.modifiers.ctrl && input.key_pressed(egui::Key::S) && !input.modifiers.shift,
+                input.modifiers.ctrl && input.modifiers.shift && input.key_pressed(egui::Key::S),
+                input.modifiers.ctrl && input.key_pressed(egui::Key::Z),
+                input.modifiers.ctrl && input.key_pressed(egui::Key::R),
+                input.key_pressed(egui::Key::Delete),
+                input.key_pressed(egui::Key::A) && !input.modifiers.ctrl,
+                input.key_pressed(egui::Key::M),
+                input.key_pressed(egui::Key::Escape),
+                input.key_pressed(egui::Key::Space),
+            ));
+        if ctrl_o { self.open_dialog(); }
+        if ctrl_s { self.save_category(true); }
+        if ctrl_shift_s { self.save_category(false); }
+        if ctrl_z { self.undo(); }
+        if ctrl_r { self.rotate_selected(90); }
+        if delete { self.delete_selected(); }
+        if select_all { self.select_all(); }
+        if escape { self.selected.clear(); }
+        if move_selected && !self.selected.is_empty() {
+            let selected_color = self.pages.iter()
+                .filter(|page| self.selected.contains(&page.source_index))
+                .all(|page| page.is_color);
+            let selected_bw = self.pages.iter()
+                .filter(|page| self.selected.contains(&page.source_index))
+                .all(|page| !page.is_color);
+            if selected_color { self.reclassify_selected(false); }
+            else if selected_bw { self.reclassify_selected(true); }
+        }
+        if space {
+            self.preview_page = self.selected.iter().next().copied();
+        }
+
         let dropped_files = ctx.input(|input| input.raw.dropped_files.clone());
         for file in dropped_files {
             if let Some(path) = file.path {
@@ -592,10 +648,10 @@ impl eframe::App for PdfSplitterApp {
             ui.separator();
             ui.columns(2, |columns| {
                 Self::render_page_panel(
-                    ctx, &mut columns[0], &self.pages, &mut self.selected, &mut self.textures, true, &self.deleted, &mut self.preview_page,
+                    ctx, &mut columns[0], &self.pages, &mut self.selected, &mut self.last_selected, &mut self.textures, true, &self.deleted, &mut self.preview_page,
                 );
                 Self::render_page_panel(
-                    ctx, &mut columns[1], &self.pages, &mut self.selected, &mut self.textures, false, &self.deleted, &mut self.preview_page,
+                    ctx, &mut columns[1], &self.pages, &mut self.selected, &mut self.last_selected, &mut self.textures, false, &self.deleted, &mut self.preview_page,
                 );
             });
 
