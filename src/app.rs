@@ -5,10 +5,26 @@ use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
+struct PageState {
+    source_index: usize,
+    is_color: bool,
+    manually_classified: bool,
+    rotation_degrees: i32,
+}
+
+struct WorkspaceSnapshot {
+    deleted: HashSet<usize>,
+    states: Vec<PageState>,
+}
+
 pub struct PdfSplitterApp {
     source_path: Option<PathBuf>,
     pages: Vec<PageInfo>,
     selected: HashSet<usize>,
+    deleted: HashSet<usize>,
+    undo_stack: Vec<WorkspaceSnapshot>,
+    range_input: String,
     textures: HashMap<usize, egui::TextureHandle>,
     detection: DetectionSettings,
     pricing: PricingSettings,
@@ -22,6 +38,9 @@ impl Default for PdfSplitterApp {
             source_path: None,
             pages: Vec::new(),
             selected: HashSet::new(),
+            deleted: HashSet::new(),
+            undo_stack: Vec::new(),
+            range_input: String::new(),
             textures: HashMap::new(),
             detection: DetectionSettings::default(),
             pricing: PricingSettings::default(),
@@ -52,6 +71,8 @@ impl PdfSplitterApp {
                 self.source_path = Some(path);
                 self.pages = pages;
                 self.selected.clear();
+                self.deleted.clear();
+                self.undo_stack.clear();
                 self.textures.clear();
                 self.status = format!("Analysis complete: {total} pages ({color} Color, {bw} B/W).");
             }
@@ -68,7 +89,130 @@ impl PdfSplitterApp {
         }
     }
 
+    fn push_undo(&mut self) {
+        let states = self.pages.iter().map(|page| PageState {
+            source_index: page.source_index,
+            is_color: page.is_color,
+            manually_classified: page.manually_classified,
+            rotation_degrees: page.rotation_degrees,
+        }).collect();
+        self.undo_stack.push(WorkspaceSnapshot {
+            deleted: self.deleted.clone(),
+            states,
+        });
+        if self.undo_stack.len() > 50 {
+            self.undo_stack.remove(0);
+        }
+    }
+
+    fn undo(&mut self) {
+        if let Some(snapshot) = self.undo_stack.pop() {
+            self.deleted = snapshot.deleted;
+            for page in &mut self.pages {
+                if let Some(state) = snapshot.states.iter().find(|s| s.source_index == page.source_index) {
+                    page.is_color = state.is_color;
+                    page.manually_classified = state.manually_classified;
+                    page.rotation_degrees = state.rotation_degrees;
+                }
+            }
+            self.selected.clear();
+            self.status = "Last page operation undone.".into();
+        } else {
+            self.status = "Nothing to undo.".into();
+        }
+    }
+
+    fn select_all(&mut self) {
+        self.selected = self.pages.iter()
+            .filter(|page| !self.deleted.contains(&page.source_index))
+            .map(|page| page.source_index)
+            .collect();
+    }
+
+    fn select_range(&mut self) {
+        let max_page = self.pages.len();
+        let input = self.range_input.replace(' ', "");
+        let mut parsed = HashSet::new();
+        for part in input.split(',') {
+            if let Some((start, end)) = part.split_once('-') {
+                if let (Ok(start), Ok(end)) = (start.parse::<usize>(), end.parse::<usize>()) {
+                    for page in start..=end {
+                        if (1..=max_page).contains(&page) {
+                            parsed.insert(page - 1);
+                        }
+                    }
+                }
+            } else if let Ok(page) = part.parse::<usize>() {
+                if (1..=max_page).contains(&page) {
+                    parsed.insert(page - 1);
+                }
+            }
+        }
+        self.selected.extend(parsed.into_iter().filter(|index| !self.deleted.contains(index)));
+        self.status = format!("{} page(s) selected by range.", self.selected.len());
+    }
+
+    fn delete_selected(&mut self) {
+        if self.selected.is_empty() {
+            self.status = "Select pages to delete first.".into();
+            return;
+        }
+        self.push_undo();
+        let count = self.selected.len();
+        self.deleted.extend(self.selected.drain());
+        self.status = format!("{count} page(s) marked for deletion. Save to apply.");
+    }
+
+    fn swap_panels(&mut self) {
+        self.push_undo();
+        for page in &mut self.pages {
+            if !self.deleted.contains(&page.source_index) {
+                page.is_color = !page.is_color;
+                page.manually_classified = true;
+            }
+        }
+        self.status = "Color and B/W page groups swapped.".into();
+    }
+
+    fn rotate_selected(&mut self, degrees: i32) {
+        if self.selected.is_empty() {
+            self.status = "Select pages to rotate first.".into();
+            return;
+        }
+        self.push_undo();
+        for page in &mut self.pages {
+            if self.selected.contains(&page.source_index) {
+                page.rotation_degrees = (page.rotation_degrees + degrees).rem_euclid(360);
+            }
+        }
+        self.status = format!("Rotated {} selected page(s).", self.selected.len());
+    }
+
+    fn reset_selected_rotation(&mut self) {
+        if self.selected.is_empty() {
+            self.status = "Select pages first.".into();
+            return;
+        }
+        self.push_undo();
+        for page in &mut self.pages {
+            if self.selected.contains(&page.source_index) {
+                page.rotation_degrees = 0;
+            }
+        }
+        self.status = "Selected page rotations reset.".into();
+    }
+
+    fn selected_rotations(&self, indices: &[usize]) -> HashMap<usize, i32> {
+        self.pages.iter()
+            .filter(|page| indices.contains(&page.source_index))
+            .map(|page| (page.source_index, page.rotation_degrees))
+            .collect()
+    }
+
     fn reclassify_selected(&mut self, color: bool) {
+        if !self.selected.is_empty() {
+            self.push_undo();
+        }
         let mut changed = 0usize;
         for page in &mut self.pages {
             if self.selected.contains(&page.source_index) {
@@ -83,7 +227,7 @@ impl PdfSplitterApp {
 
     fn current_indices(&self, color: bool) -> Vec<usize> {
         self.pages.iter()
-            .filter(|page| page.is_color == color)
+            .filter(|page| page.is_color == color && !self.deleted.contains(&page.source_index))
             .map(|page| page.source_index)
             .collect()
     }
@@ -94,6 +238,7 @@ impl PdfSplitterApp {
             return;
         };
         let indices = self.current_indices(color);
+        let rotations = self.selected_rotations(&indices);
         let suffix = if color { "color" } else { "bw" };
         let default_name = format!("{}_{}.pdf", file_stem(source), suffix);
         if let Some(output) = rfd::FileDialog::new()
@@ -101,7 +246,7 @@ impl PdfSplitterApp {
             .set_file_name(&default_name)
             .save_file()
         {
-            self.export_to(&source, &indices, &output);
+            self.export_to(&source, &indices, &rotations, &output);
         }
     }
 
@@ -117,10 +262,12 @@ impl PdfSplitterApp {
             let bw_path = folder.join(format!("{}_bw.pdf", file_stem(&source)));
             let color = self.current_indices(true);
             let bw = self.current_indices(false);
+            let color_rotations = self.selected_rotations(&color);
+            let bw_rotations = self.selected_rotations(&bw);
             let mut messages = Vec::new();
 
             if !color.is_empty() {
-                match pdf::export_pages(&source, &color, &color_path) {
+                match pdf::export_pages(&source, &color, &color_rotations, &color_path) {
                     Ok(()) => messages.push(format!("Color: {}", color_path.display())),
                     Err(err) => messages.push(format!("Color export failed: {err:#}")),
                 }
@@ -129,7 +276,7 @@ impl PdfSplitterApp {
             }
 
             if !bw.is_empty() {
-                match pdf::export_pages(&source, &bw, &bw_path) {
+                match pdf::export_pages(&source, &bw, &bw_rotations, &bw_path) {
                     Ok(()) => messages.push(format!("B/W: {}", bw_path.display())),
                     Err(err) => messages.push(format!("B/W export failed: {err:#}")),
                 }
@@ -140,8 +287,8 @@ impl PdfSplitterApp {
         }
     }
 
-    fn export_to(&mut self, source: &Path, indices: &[usize], output: &Path) {
-        match pdf::export_pages(source, indices, output) {
+    fn export_to(&mut self, source: &Path, indices: &[usize], rotations: &HashMap<usize, i32>, output: &Path) {
+        match pdf::export_pages(source, indices, rotations, output) {
             Ok(()) => self.status = format!("Saved {} page(s): {}", indices.len(), output.display()),
             Err(err) => {
                 self.error = Some(format!("{err:#}"));
@@ -170,16 +317,17 @@ impl PdfSplitterApp {
         selected: &mut HashSet<usize>,
         textures: &mut HashMap<usize, egui::TextureHandle>,
         color: bool,
+        deleted: &HashSet<usize>,
     ) {
         let title = if color { "COLOR PAGES" } else { "BLACK & WHITE PAGES" };
-        let count = pages.iter().filter(|p| p.is_color == color).count();
+        let count = pages.iter().filter(|p| p.is_color == color && !deleted.contains(&p.source_index)).count();
         ui.group(|ui| {
             ui.horizontal(|ui| {
                 ui.heading(title);
                 ui.label(format!("({count})"));
             });
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                for page in pages.iter().filter(|p| p.is_color == color) {
+                for page in pages.iter().filter(|p| p.is_color == color && !deleted.contains(&p.source_index)) {
                     let texture = textures.entry(page.source_index).or_insert_with(|| {
                         let image = egui::ColorImage::from_rgba_unmultiplied(
                             [page.thumbnail_width, page.thumbnail_height],
@@ -296,8 +444,9 @@ impl eframe::App for PdfSplitterApp {
                 return;
             }
 
-            let color_count = self.pages.iter().filter(|p| p.is_color).count();
-            let bw_count = self.pages.len().saturating_sub(color_count);
+            let visible_count = self.pages.iter().filter(|p| !self.deleted.contains(&p.source_index)).count();
+            let color_count = self.pages.iter().filter(|p| p.is_color && !self.deleted.contains(&p.source_index)).count();
+            let bw_count = visible_count.saturating_sub(color_count);
             ui.horizontal(|ui| {
                 ui.label(format!("Document: {}", self.source_path.as_deref().unwrap().display()));
                 ui.separator();
@@ -311,18 +460,43 @@ impl eframe::App for PdfSplitterApp {
                 if ui.button("Move Selected to B/W").clicked() {
                     self.reclassify_selected(false);
                 }
+                if ui.button("Select All").clicked() {
+                    self.select_all();
+                }
+                if ui.button("Undo").clicked() {
+                    self.undo();
+                }
+                if ui.button("Delete Selected").clicked() {
+                    self.delete_selected();
+                }
+                if ui.button("Swap Panels").clicked() {
+                    self.swap_panels();
+                }
+                if ui.button("Rotate 90°").clicked() {
+                    self.rotate_selected(90);
+                }
+                if ui.button("Reset Rotation").clicked() {
+                    self.reset_selected_rotation();
+                }
                 if ui.button("Clear Selection").clicked() {
                     self.selected.clear();
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Page range:");
+                ui.add(egui::TextEdit::singleline(&mut self.range_input).desired_width(180.0).hint_text("1-5, 10, 20-25"));
+                if ui.button("Select Range").clicked() {
+                    self.select_range();
                 }
             });
 
             ui.separator();
             ui.columns(2, |columns| {
                 Self::render_page_panel(
-                    ctx, &mut columns[0], &self.pages, &mut self.selected, &mut self.textures, true,
+                    ctx, &mut columns[0], &self.pages, &mut self.selected, &mut self.textures, true, &self.deleted,
                 );
                 Self::render_page_panel(
-                    ctx, &mut columns[1], &self.pages, &mut self.selected, &mut self.textures, false,
+                    ctx, &mut columns[1], &self.pages, &mut self.selected, &mut self.textures, false, &self.deleted,
                 );
             });
 
