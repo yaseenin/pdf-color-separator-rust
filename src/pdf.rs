@@ -3,7 +3,7 @@ use image::{imageops, RgbImage};
 use lopdf::{Document as PdfObjectDocument, Object};
 use std::collections::HashMap;
 use pdfium_render::prelude::*;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::detection::{detect_color, DetectionSettings};
 
@@ -29,13 +29,12 @@ pub fn analyze_pdf(path: &Path, settings: DetectionSettings, detection_quality: 
     let document = pdfium.load_pdf_from_file(path, None)
         .with_context(|| format!("Could not open PDF: {}", path.display()))?;
 
-    let mut result = Vec::with_capacity(document.pages().len());
+    let mut result = Vec::with_capacity(document.pages().len() as usize);
     for (index, page) in document.pages().iter().enumerate() {
         let detection_image = page
             .render_with_config(&PdfRenderConfig::new().scale_page_by_factor(detection_quality.clamp(0.1, 1.0)))
             .with_context(|| format!("Could not render page {}", index + 1))?
             .as_image()
-            .context("Could not convert rendered PDF page to image")?
             .to_rgb8();
 
         let detected = detect_color(&detection_image, settings);
@@ -105,9 +104,11 @@ pub fn export_pages(
 pub fn render_page_preview(path: &Path, page_index: usize, target_width: i32) -> Result<RgbImage> {
     let pdfium = Pdfium::default();
     let document = pdfium.load_pdf_from_file(path, None)?;
-    let page = document.pages().get(page_index)
+    let pdfium_page_index = u16::try_from(page_index)
+        .context("Page index exceeds PDFium's supported range")?;
+    let page = document.pages().get(pdfium_page_index)
         .with_context(|| format!("Page {} does not exist", page_index + 1))?;
     Ok(page.render_with_config(&PdfRenderConfig::new().set_target_width(target_width))
         .context("Could not render page preview")?
-        .as_image().context("Could not convert preview image")?.to_rgb8())
+        .as_image().to_rgb8())
 }
