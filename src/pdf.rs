@@ -108,7 +108,9 @@ pub fn render_page_preview(path: &Path, page_index: usize, target_width: i32) ->
         .context("Page index exceeds PDFium's supported range")?;
     let page = document.pages().get(pdfium_page_index)
         .with_context(|| format!("Page {} does not exist", page_index + 1))?;
-    Ok(page.render_with_config(&PdfRenderConfig::new().set_target_width(target_width))
+    let image = page.render_with_config(&PdfRenderConfig::new().set_target_width(target_width))
         .context("Could not render page preview")?
-        .as_image().to_rgb8())
+        .as_image()
+        .to_rgb8();
+    Ok(image)
 }
