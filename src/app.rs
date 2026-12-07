@@ -27,6 +27,9 @@ pub struct PdfSplitterApp {
     undo_stack: Vec<WorkspaceSnapshot>,
     range_input: String,
     textures: HashMap<usize, egui::TextureHandle>,
+    preview_page: Option<usize>,
+    preview_texture: Option<(usize, egui::TextureHandle)>,
+    preview_zoom: f32,
     detection: DetectionSettings,
     pricing: PricingSettings,
     config: AppConfig,
@@ -46,6 +49,9 @@ impl Default for PdfSplitterApp {
             undo_stack: Vec::new(),
             range_input: String::new(),
             textures: HashMap::new(),
+            preview_page: None,
+            preview_texture: None,
+            preview_zoom: 1.0,
             detection: config.detection,
             pricing: config.pricing.clone(),
             binding_type: config.default_binding.clone(),
@@ -335,6 +341,7 @@ impl PdfSplitterApp {
         textures: &mut HashMap<usize, egui::TextureHandle>,
         color: bool,
         deleted: &HashSet<usize>,
+        preview_page: &mut Option<usize>,
     ) {
         let title = if color { "COLOR PAGES" } else { "BLACK & WHITE PAGES" };
         let count = pages.iter().filter(|p| p.is_color == color && !deleted.contains(&p.source_index)).count();
@@ -370,9 +377,12 @@ impl PdfSplitterApp {
                                 page.color_percent,
                                 page.ink_percent,
                                 if page.manually_classified { "\nManual" } else { "" },
+                    if page.rotation_degrees != 0 { "\nRotated" } else { "" },
                             ),
                         );
-                        if image_response.clicked() || text_response.clicked() {
+                        if image_response.double_clicked() || text_response.double_clicked() {
+                            *preview_page = Some(page.source_index);
+                        } else if image_response.clicked() || text_response.clicked() {
                             if !selected.insert(page.source_index) {
                                 selected.remove(&page.source_index);
                             }
@@ -385,6 +395,61 @@ impl PdfSplitterApp {
                 }
             });
         });
+        self.show_preview(ctx);
+    }
+
+    fn show_preview(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.preview_page else { return; };
+        let needs_render = self.preview_texture.as_ref().map(|(page, _)| *page) != Some(index);
+        if needs_render {
+            if let Some(path) = self.source_path.clone() {
+                match pdf::render_page_preview(&path, index, 1000) {
+                    Ok(rgb) => {
+                        let rgba = image::DynamicImage::ImageRgb8(rgb).to_rgba8();
+                        let image = egui::ColorImage::from_rgba_unmultiplied(
+                            [rgba.width() as usize, rgba.height() as usize],
+                            rgba.as_raw(),
+                        );
+                        self.preview_texture = Some((
+                            index,
+                            ctx.load_texture(format!("full-page-{index}"), image, egui::TextureOptions::LINEAR),
+                        ));
+                    }
+                    Err(err) => {
+                        self.error = Some(format!("Preview failed: {err:#}"));
+                        self.preview_page = None;
+                        return;
+                    }
+                }
+            }
+        }
+
+        let mut open = true;
+        egui::Window::new(format!("Page {} Preview", index + 1))
+            .open(&mut open)
+            .resizable(true)
+            .default_size([820.0, 900.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Zoom");
+                    ui.add(egui::Slider::new(&mut self.preview_zoom, 0.5..=2.0));
+                    if ui.button("Previous").clicked() && index > 0 {
+                        self.preview_page = Some(index - 1);
+                    }
+                    if ui.button("Next").clicked() && index + 1 < self.pages.len() {
+                        self.preview_page = Some(index + 1);
+                    }
+                });
+                if let Some((_, texture)) = &self.preview_texture {
+                    let size = texture.size_vec2() * self.preview_zoom;
+                    egui::ScrollArea::both().show(ui, |ui| {
+                        ui.image((texture.id(), size));
+                    });
+                }
+            });
+        if !open {
+            self.preview_page = None;
+        }
     }
 }
 
@@ -519,10 +584,10 @@ impl eframe::App for PdfSplitterApp {
             ui.separator();
             ui.columns(2, |columns| {
                 Self::render_page_panel(
-                    ctx, &mut columns[0], &self.pages, &mut self.selected, &mut self.textures, true, &self.deleted,
+                    ctx, &mut columns[0], &self.pages, &mut self.selected, &mut self.textures, true, &self.deleted, &mut self.preview_page,
                 );
                 Self::render_page_panel(
-                    ctx, &mut columns[1], &self.pages, &mut self.selected, &mut self.textures, false, &self.deleted,
+                    ctx, &mut columns[1], &self.pages, &mut self.selected, &mut self.textures, false, &self.deleted, &mut self.preview_page,
                 );
             });
 
