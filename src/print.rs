@@ -89,7 +89,29 @@ pub fn send_to_printer(path: &Path, printer: &str, copies: u32, options: &PrintQ
         Ok(())
     }
 
-    #[cfg(not(windows))]
+    
+/// Opens the Windows driver's native Printing Preferences dialog for a printer.
+/// The driver persists these defaults; the PDF viewer may still override them per job.
+#[cfg(windows)]
+pub fn open_printer_preferences(printer: &str) -> Result<()> {
+    if printer.trim().is_empty() || printer == "Default Printer" {
+        return Err(anyhow!("Select an installed printer before opening its preferences."));
+    }
+    let status = Command::new("rundll32.exe")
+        .args(["printui.dll,PrintUIEntry", "/e", "/n", printer])
+        .spawn()
+        .context("Could not open Windows printer preferences")?;
+    drop(status);
+    Ok(())
+}
+
+/// Native printer preferences are available only through the Windows print driver.
+#[cfg(not(windows))]
+pub fn open_printer_preferences(_printer: &str) -> Result<()> {
+    Err(anyhow!("Native printer preferences are available only on Windows."))
+}
+
+#[cfg(not(windows))]
     {
         let sides = match options.duplex_mode.as_str() {
             "Long-edge flip" => "two-sided-long-edge",
