@@ -226,6 +226,6 @@ mod tests {
         assert_eq!(config.detection.pixel_ratio_threshold, 0.005);
         assert_eq!(config.pricing.active_mode, "Photo Paper");
         assert_eq!(config.pricing.binding_cost(220, "Spiral Binding"), 180.0);
-        assert_eq!(config.recent_files, vec!["one.pdf"]);
+        assert_eq!(config.recent_files, vec!["one.pdf".to_string()]);
     }
 }
