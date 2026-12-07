@@ -637,11 +637,11 @@ impl PdfSplitterApp {
             .collect();
         let count = visible.len();
         let (thumb_width, thumb_height, grid_columns) = match zoom_level {
-            "XS" => (45.0, 60.0, 4),
-            "S" => (60.0, 80.0, 3),
-            "L" => (100.0, 132.0, 2),
-            "XL" => (130.0, 172.0, 2),
-            _ => (75.0, 100.0, 3),
+            "XS" => (90.0, 120.0, 4),
+            "S" => (120.0, 160.0, 3),
+            "L" => (200.0, 265.0, 2),
+            "XL" => (260.0, 345.0, 2),
+            _ => (150.0, 200.0, 3),
         };
         let columns = if view_mode == "List" { 1 } else { grid_columns };
 
