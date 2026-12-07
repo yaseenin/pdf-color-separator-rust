@@ -23,7 +23,7 @@ pub struct PageInfo {
 
 pub fn analyze_pdf(path: &Path, settings: DetectionSettings, detection_quality: f32) -> Result<Vec<PageInfo>> {
     use std::sync::atomic::AtomicBool;
-    analyze_pdf_with_progress(path, settings, detection_quality, &AtomicBool::new(false), |_| {})
+    analyze_pdf_with_progress(path, settings, detection_quality, &AtomicBool::new(false), |_, _| {})
 }
 
 pub fn analyze_pdf_with_progress<F>(
