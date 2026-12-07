@@ -267,6 +267,14 @@ impl PdfSplitterApp {
         let custom_height = self.custom_paper_height.parse::<f64>().unwrap_or(11.0);
         let scale_mode = self.scale_mode.clone();
         let custom_scale_percent = self.custom_scale_percent.parse::<f64>().unwrap_or(100.0);
+        if !custom_scale_percent.is_finite() || custom_scale_percent <= 0.0 || custom_scale_percent > 1000.0 {
+            self.error = Some("Custom scale must be between 0.01% and 1000%.".into());
+            return;
+        }
+        let duplex_mode = self.duplex_mode.clone();
+        let collate_copies = self.collate_copies;
+        let grayscale_bw = self.grayscale_bw;
+        let print_dpi = self.config.print_dpi;
         let sender = self.print_sender.clone();
         let paper_dimensions = match paper_size.as_str() {
             "Letter (8.5×11\")" => (8.5, 11.0),
@@ -327,7 +335,14 @@ impl PdfSplitterApp {
                 ));
                 match pdf::export_print_pages(&source, pages, rotations, &temp_path, &layout) {
                     Ok(()) => {
-                        match print::send_to_printer(&temp_path, printer_name, copies) {
+                        let queue_options = print::PrintQueueOptions {
+                            paper_size: paper_size.clone(),
+                            duplex_mode: duplex_mode.clone(),
+                            collate: collate_copies,
+                            grayscale: kind == "B/W" && grayscale_bw,
+                            dpi: print_dpi,
+                        };
+                        match print::send_to_printer(&temp_path, printer_name, copies, &queue_options) {
                             Ok(()) => messages.push(format!("Sent {kind} to {printer_name}")),
                             Err(err) => messages.push(format!("{kind} print failed: {err:#}")),
                         }
@@ -438,7 +453,14 @@ impl PdfSplitterApp {
                     });
                 ui.checkbox(&mut self.grayscale_bw, "Force grayscale for B/W job");
                 ui.checkbox(&mut self.collate_copies, "Collate copies");
-                ui.label("Paper size and scaling are applied to the generated PDF. Duplex, collation, and grayscale may still depend on printer-driver support.");
+                egui::ComboBox::from_label("Print resolution")
+                    .selected_text(format!("{} DPI", self.config.print_dpi))
+                    .show_ui(ui, |ui| {
+                        for dpi in [150_u32, 200, 300, 400, 600] {
+                            ui.selectable_value(&mut self.config.print_dpi, dpi, format!("{dpi} DPI"));
+                        }
+                    });
+                ui.label("Paper size, orientation and scaling are composed into a vector PDF. CUPS receives duplex, collation, grayscale and DPI options. Windows printto delegates these options to the installed PDF viewer and printer driver.");
                 ui.horizontal(|ui| {
                     if ui.button("Print Now").clicked() {
                         self.start_print();
