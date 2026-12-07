@@ -2,6 +2,15 @@ use anyhow::{anyhow, Context, Result};
 use std::path::Path;
 use std::process::Command;
 
+#[derive(Debug, Clone)]
+pub struct PrintQueueOptions {
+    pub paper_size: String,
+    pub duplex_mode: String,
+    pub collate: bool,
+    pub grayscale: bool,
+    pub dpi: u32,
+}
+
 pub fn list_printers() -> Vec<String> {
     #[cfg(windows)]
     let output = Command::new("powershell.exe")
@@ -28,7 +37,7 @@ pub fn list_printers() -> Vec<String> {
     vec!["Default Printer".into()]
 }
 
-pub fn send_to_printer(path: &Path, printer: &str, copies: u32) -> Result<()> {
+pub fn send_to_printer(path: &Path, printer: &str, copies: u32, options: &PrintQueueOptions) -> Result<()> {
     if !path.is_file() {
         return Err(anyhow!("Print PDF does not exist: {}", path.display()));
     }
@@ -46,6 +55,9 @@ pub fn send_to_printer(path: &Path, printer: &str, copies: u32) -> Result<()> {
             value.encode_utf16().chain(std::iter::once(0)).collect()
         }
 
+        // ShellExecute's printto verb delegates job options to the registered PDF
+        // viewer and cannot reliably override its printer DEVMODE settings.
+        let _driver_managed_options = options;
         let operation = wide_text("printto");
         let file = wide(path.as_os_str());
         let printer_argument = if printer.contains(' ') {
@@ -54,7 +66,7 @@ pub fn send_to_printer(path: &Path, printer: &str, copies: u32) -> Result<()> {
             printer.to_string()
         };
         let parameters = wide_text(&printer_argument);
-        let directory = wide(path.parent().unwrap_or_else(|| Path::new("." )).as_os_str());
+        let directory = wide(path.parent().unwrap_or_else(|| Path::new(".")).as_os_str());
 
         unsafe {
             let com_result = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
@@ -79,14 +91,39 @@ pub fn send_to_printer(path: &Path, printer: &str, copies: u32) -> Result<()> {
 
     #[cfg(not(windows))]
     {
-        let status = Command::new("lpr")
-            .arg("-P")
-            .arg(printer)
-            .arg("-#")
-            .arg(copies.max(1).to_string())
-            .arg(path)
-            .status()
-            .context("Could not start lpr")?;
+        let sides = match options.duplex_mode.as_str() {
+            "Long-edge flip" => "two-sided-long-edge",
+            "Short-edge flip" => "two-sided-short-edge",
+            _ => "one-sided",
+        };
+        let media = match options.paper_size.as_str() {
+            "Letter (8.5×11\")" => Some("Letter"),
+            "Legal (8.5×14\")" => Some("Legal"),
+            "Tabloid (11×17\")" => Some("Tabloid"),
+            "A3 (297×420mm)" => Some("A3"),
+            "A4 (210×297mm)" => Some("A4"),
+            "A5 (148×210mm)" => Some("A5"),
+            "A6 (105×148mm)" => Some("A6"),
+            "B4 (257×364mm)" => Some("B4"),
+            "B5 (176×250mm)" => Some("B5"),
+            "Executive (7.25×10.5\")" => Some("Executive"),
+            "Statement (5.5×8.5\")" => Some("Statement"),
+            _ => None,
+        };
+
+        let mut command = Command::new("lpr");
+        command.arg("-P").arg(printer)
+            .arg("-#").arg(copies.max(1).to_string())
+            .arg("-o").arg(format!("sides={sides}"))
+            .arg("-o").arg(format!("Collate={}", if options.collate { "True" } else { "False" }))
+            .arg("-o").arg(format!("printer-resolution={}dpi", options.dpi.max(72)));
+        if let Some(media) = media {
+            command.arg("-o").arg(format!("media={media}"));
+        }
+        if options.grayscale {
+            command.arg("-o").arg("print-color-mode=monochrome");
+        }
+        let status = command.arg(path).status().context("Could not start lpr")?;
         if !status.success() {
             return Err(anyhow!("lpr returned exit status {status}"));
         }
