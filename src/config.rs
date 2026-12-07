@@ -22,6 +22,8 @@ pub struct AppConfig {
     pub auto_save_settings: bool,
     pub default_binding: String,
     pub binding_enabled: bool,
+    pub zoom_level: String,
+    pub view_mode: String,
 }
 
 impl Default for AppConfig {
@@ -41,6 +43,8 @@ impl Default for AppConfig {
             auto_save_settings: true,
             default_binding: "None".into(),
             binding_enabled: false,
+            zoom_level: "M".into(),
+            view_mode: "Grid".into(),
         }
     }
 }
