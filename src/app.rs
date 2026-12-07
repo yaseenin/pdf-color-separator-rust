@@ -395,7 +395,6 @@ impl PdfSplitterApp {
                 }
             });
         });
-        self.show_preview(ctx);
     }
 
     fn show_preview(&mut self, ctx: &egui::Context) {
@@ -611,6 +610,7 @@ impl eframe::App for PdfSplitterApp {
                 ui.label(format!("Estimated total: ₹{estimate:.2}"));
             });
         });
+        self.show_preview(ctx);
     }
 }
 
