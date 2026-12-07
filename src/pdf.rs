@@ -38,7 +38,7 @@ pub fn analyze_pdf(path: &Path, settings: DetectionSettings) -> Result<Vec<PageI
             .to_rgb8();
 
         let detected = detect_color(&detection_image, settings);
-        let thumb = imageops::thumbnail(&detection_image, 150, 200).to_rgba8();
+        let thumb = image::DynamicImage::ImageRgb8(imageops::thumbnail(&detection_image, 150, 200)).to_rgba8();
 
         result.push(PageInfo {
             source_index: index,
