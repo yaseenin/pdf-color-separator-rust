@@ -75,7 +75,7 @@ impl PdfSplitterApp {
     pub fn open_path(&mut self, path: PathBuf) {
         self.status = format!("Analyzing {} ...", path.display());
         self.error = None;
-        match pdf::analyze_pdf(&path, self.detection) {
+        match pdf::analyze_pdf(&path, self.detection, self.config.detection_quality) {
             Ok(pages) => {
                 let total = pages.len();
                 let color = pages.iter().filter(|p| p.is_color).count();
@@ -402,7 +402,7 @@ impl PdfSplitterApp {
         let needs_render = self.preview_texture.as_ref().map(|(page, _)| *page) != Some(index);
         if needs_render {
             if let Some(path) = self.source_path.clone() {
-                match pdf::render_page_preview(&path, index, 1000) {
+                match pdf::render_page_preview(&path, index, (1000.0 * self.config.preview_quality).round() as i32) {
                     Ok(rgb) => {
                         let rgba = image::DynamicImage::ImageRgb8(rgb).to_rgba8();
                         let image = egui::ColorImage::from_rgba_unmultiplied(
