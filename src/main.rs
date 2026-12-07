@@ -3,6 +3,7 @@ mod config;
 mod detection;
 mod pdf;
 mod pricing;
+mod print;
 
 use std::path::PathBuf;
 
