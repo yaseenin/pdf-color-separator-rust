@@ -372,12 +372,12 @@ impl PdfSplitterApp {
                         let text_response = ui.selectable_label(
                             selected.contains(&page.source_index),
                             format!(
-                                "Page {}\nColor: {:.1}%\nInk: {:.1}%{}",
+                                "Page {}\nColor: {:.1}%\nInk: {:.1}%{}{}",
                                 page.source_index + 1,
                                 page.color_percent,
                                 page.ink_percent,
                                 if page.manually_classified { "\nManual" } else { "" },
-                    if page.rotation_degrees != 0 { "\nRotated" } else { "" },
+                                if page.rotation_degrees != 0 { "\nRotated" } else { "" },
                             ),
                         );
                         if image_response.double_clicked() || text_response.double_clicked() {
