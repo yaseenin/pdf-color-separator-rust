@@ -2,6 +2,9 @@ use crate::config::AppConfig;
 use crate::detection::DetectionSettings;
 use crate::pdf::{self, PageInfo};
 use crate::pricing::{PriceMode, PricingSettings};
+use crate::print;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -45,6 +48,14 @@ pub struct PdfSplitterApp {
     binding_edit_type: String,
     binding_edit_prices: [f64; 5],
     bill_open: bool,
+    print_dialog_open: bool,
+    print_mode: String,
+    printers: Vec<String>,
+    color_printer: String,
+    bw_printer: String,
+    copies: u32,
+    print_sender: Sender<String>,
+    print_receiver: Receiver<String>,
     status: String,
     error: Option<String>,
 }
@@ -52,6 +63,7 @@ pub struct PdfSplitterApp {
 impl Default for PdfSplitterApp {
     fn default() -> Self {
         let config = AppConfig::load();
+        let (print_sender, print_receiver) = mpsc::channel();
         Self {
             source_path: None,
             pages: Vec::new(),
@@ -77,6 +89,14 @@ impl Default for PdfSplitterApp {
             binding_edit_type: "None".into(),
             binding_edit_prices: [0.0; 5],
             bill_open: false,
+            print_dialog_open: false,
+            print_mode: "Both".into(),
+            printers: Vec::new(),
+            color_printer: String::new(),
+            bw_printer: String::new(),
+            copies: 1,
+            print_sender,
+            print_receiver,
             config,
             status: "Open a PDF to begin.".into(),
             error: None,
@@ -137,6 +157,129 @@ impl PdfSplitterApp {
         if let Err(err) = self.config.save() {
             self.error = Some(format!("Could not save settings: {err:#}"));
         }
+    }
+
+    fn open_print_dialog(&mut self) {
+        self.printers = print::list_printers();
+        if self.printers.is_empty() {
+            self.printers.push("Default Printer".into());
+        }
+        let first = self.printers[0].clone();
+        if self.color_printer.is_empty() || !self.printers.contains(&self.color_printer) {
+            self.color_printer = first.clone();
+        }
+        if self.bw_printer.is_empty() || !self.printers.contains(&self.bw_printer) {
+            self.bw_printer = first;
+        }
+        self.print_dialog_open = true;
+    }
+
+    fn start_print(&mut self) {
+        let Some(source) = self.source_path.clone() else {
+            self.status = "Open a PDF first.".into();
+            return;
+        };
+        let color_pages = self.current_indices(true);
+        let bw_pages = self.current_indices(false);
+        let color_rotations = self.selected_rotations(&color_pages);
+        let bw_rotations = self.selected_rotations(&bw_pages);
+        let mode = self.print_mode.clone();
+        let color_printer = self.color_printer.clone();
+        let bw_printer = self.bw_printer.clone();
+        let copies = self.copies.max(1);
+        let cleanup_delay = self.config.cleanup_delay_seconds;
+        let sender = self.print_sender.clone();
+        self.print_dialog_open = false;
+        self.status = "Preparing print job(s)...".into();
+
+        std::thread::spawn(move || {
+            let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos()).unwrap_or(0);
+            let mut jobs: Vec<(String, Vec<usize>, HashMap<usize, i32>, String)> = Vec::new();
+            if mode != "B/W only" && !color_pages.is_empty() {
+                jobs.push(("COLOR".into(), color_pages, color_rotations, color_printer));
+            }
+            if mode != "Color only" && !bw_pages.is_empty() {
+                jobs.push(("B/W".into(), bw_pages, bw_rotations, bw_printer));
+            }
+
+            if jobs.is_empty() {
+                let _ = sender.send("No pages available for the selected print mode.".into());
+                return;
+            }
+
+            let mut temporary_files = Vec::new();
+            let mut messages = Vec::new();
+            for (index, (kind, pages, rotations, printer_name)) in jobs.iter().enumerate() {
+                let temp_path = std::env::temp_dir().join(format!(
+                    "pdf-color-splitter-{timestamp}-{index}.pdf"
+                ));
+                match pdf::export_pages(&source, pages, rotations, &temp_path) {
+                    Ok(()) => {
+                        match print::send_to_printer(&temp_path, printer_name, copies) {
+                            Ok(()) => messages.push(format!("Sent {kind} to {printer_name}")),
+                            Err(err) => messages.push(format!("{kind} print failed: {err:#}")),
+                        }
+                        temporary_files.push(temp_path);
+                    }
+                    Err(err) => messages.push(format!("{kind} PDF preparation failed: {err:#}")),
+                }
+                if index + 1 < jobs.len() {
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            }
+
+            if !temporary_files.is_empty() {
+                std::thread::sleep(Duration::from_secs(cleanup_delay));
+                for path in temporary_files {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+            let _ = sender.send(messages.join(" | "));
+        });
+    }
+
+    fn show_print_dialog(&mut self, ctx: &egui::Context) {
+        if !self.print_dialog_open { return; }
+        let mut open = true;
+        egui::Window::new("Print Settings")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                egui::ComboBox::from_label("What to print")
+                    .selected_text(&self.print_mode)
+                    .show_ui(ui, |ui| {
+                        for mode in ["Both", "Color only", "B/W only"] {
+                            ui.selectable_value(&mut self.print_mode, mode.into(), mode);
+                        }
+                    });
+                ui.separator();
+                egui::ComboBox::from_label("Color printer")
+                    .selected_text(&self.color_printer)
+                    .show_ui(ui, |ui| {
+                        for printer in &self.printers {
+                            ui.selectable_value(&mut self.color_printer, printer.clone(), printer);
+                        }
+                    });
+                egui::ComboBox::from_label("B/W printer")
+                    .selected_text(&self.bw_printer)
+                    .show_ui(ui, |ui| {
+                        for printer in &self.printers {
+                            ui.selectable_value(&mut self.bw_printer, printer.clone(), printer);
+                        }
+                    });
+                ui.add(egui::Slider::new(&mut self.copies, 1..=999).text("Copies"));
+                ui.label("Paper size, scaling and duplex currently use the printer driver's defaults.");
+                ui.horizontal(|ui| {
+                    if ui.button("Print Now").clicked() {
+                        self.start_print();
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.print_dialog_open = false;
+                    }
+                });
+            });
+        if !open { self.print_dialog_open = false; }
     }
 
     fn open_price_editor(&mut self) {
@@ -641,13 +784,14 @@ fn file_stem(path: &Path) -> String {
 
 impl eframe::App for PdfSplitterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let (ctrl_o, ctrl_s, ctrl_shift_s, ctrl_z, ctrl_r, delete, select_all, move_selected, escape, space) =
+        let (ctrl_o, ctrl_s, ctrl_shift_s, ctrl_z, ctrl_r, ctrl_p, delete, select_all, move_selected, escape, space) =
             ctx.input(|input| (
                 input.modifiers.ctrl && input.key_pressed(egui::Key::O),
                 input.modifiers.ctrl && input.key_pressed(egui::Key::S) && !input.modifiers.shift,
                 input.modifiers.ctrl && input.modifiers.shift && input.key_pressed(egui::Key::S),
                 input.modifiers.ctrl && input.key_pressed(egui::Key::Z),
                 input.modifiers.ctrl && input.key_pressed(egui::Key::R),
+                input.modifiers.ctrl && input.key_pressed(egui::Key::P),
                 input.key_pressed(egui::Key::Delete),
                 input.key_pressed(egui::Key::A) && !input.modifiers.ctrl,
                 input.key_pressed(egui::Key::M),
@@ -659,6 +803,7 @@ impl eframe::App for PdfSplitterApp {
         if ctrl_shift_s { self.save_category(false); }
         if ctrl_z { self.undo(); }
         if ctrl_r { self.rotate_selected(90); }
+        if ctrl_p { self.open_print_dialog(); }
         if delete { self.delete_selected(); }
         if select_all { self.select_all(); }
         if escape { self.selected.clear(); }
@@ -676,6 +821,9 @@ impl eframe::App for PdfSplitterApp {
             self.preview_page = self.selected.iter().next().copied();
         }
 
+        if let Ok(message) = self.print_receiver.try_recv() {
+            self.status = message;
+        }
         let dropped_files = ctx.input(|input| input.raw.dropped_files.clone());
         for file in dropped_files {
             if let Some(path) = file.path {
@@ -689,6 +837,9 @@ impl eframe::App for PdfSplitterApp {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Open PDF").clicked() {
                     self.open_dialog();
+                }
+                if ui.button("Print").clicked() {
+                    self.open_print_dialog();
                 }
                 egui::ComboBox::from_label("Recent")
                     .selected_text("Recent files")
@@ -858,6 +1009,7 @@ impl eframe::App for PdfSplitterApp {
         });
         self.show_preview(ctx);
         self.show_dialogs(ctx);
+        self.show_print_dialog(ctx);
     }
 }
 
