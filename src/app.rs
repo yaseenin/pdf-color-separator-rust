@@ -72,7 +72,7 @@ impl PdfSplitterApp {
         }
     }
 
-    fn open_path(&mut self, path: PathBuf) {
+    pub fn open_path(&mut self, path: PathBuf) {
         self.status = format!("Analyzing {} ...", path.display());
         self.error = None;
         match pdf::analyze_pdf(&path, self.detection) {
@@ -461,6 +461,15 @@ fn file_stem(path: &Path) -> String {
 
 impl eframe::App for PdfSplitterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let dropped_files = ctx.input(|input| input.raw.dropped_files.clone());
+        for file in dropped_files {
+            if let Some(path) = file.path {
+                if path.extension().and_then(|ext| ext.to_str()).map(|ext| ext.eq_ignore_ascii_case("pdf")).unwrap_or(false) {
+                    self.open_path(path);
+                }
+            }
+        }
+
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Open PDF").clicked() {
