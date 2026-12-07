@@ -4,6 +4,8 @@ use crate::pdf::{self, PageInfo};
 use crate::pricing::{PriceMode, PricingSettings};
 use crate::print;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
@@ -20,6 +22,11 @@ struct PageState {
 struct WorkspaceSnapshot {
     deleted: HashSet<usize>,
     states: Vec<PageState>,
+}
+
+enum AnalysisMessage {
+    Progress(usize, usize),
+    Finished(Result<Vec<PageInfo>, String>),
 }
 
 pub struct PdfSplitterApp {
@@ -56,6 +63,10 @@ pub struct PdfSplitterApp {
     copies: u32,
     print_sender: Sender<String>,
     print_receiver: Receiver<String>,
+    analysis_sender: Sender<AnalysisMessage>,
+    analysis_receiver: Receiver<AnalysisMessage>,
+    analysis_cancel: Arc<AtomicBool>,
+    analysis_progress: Option<(usize, usize)>,
     status: String,
     error: Option<String>,
 }
@@ -64,6 +75,7 @@ impl Default for PdfSplitterApp {
     fn default() -> Self {
         let config = AppConfig::load();
         let (print_sender, print_receiver) = mpsc::channel();
+        let (analysis_sender, analysis_receiver) = mpsc::channel();
         Self {
             source_path: None,
             pages: Vec::new(),
@@ -97,6 +109,10 @@ impl Default for PdfSplitterApp {
             copies: 1,
             print_sender,
             print_receiver,
+            analysis_sender,
+            analysis_receiver,
+            analysis_cancel: Arc::new(AtomicBool::new(false)),
+            analysis_progress: None,
             config,
             status: "Open a PDF to begin.".into(),
             error: None,
@@ -115,29 +131,65 @@ impl PdfSplitterApp {
     }
 
     pub fn open_path(&mut self, path: PathBuf) {
+        self.analysis_cancel.store(true, Ordering::Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.analysis_cancel = cancel.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.analysis_sender = sender.clone();
+        self.analysis_receiver = receiver;
+        self.analysis_progress = Some((0, 0));
         self.status = format!("Analyzing {} ...", path.display());
         self.error = None;
-        match pdf::analyze_pdf(&path, self.detection, self.config.detection_quality) {
-            Ok(pages) => {
-                let total = pages.len();
-                let color = pages.iter().filter(|p| p.is_color).count();
-                let bw = total.saturating_sub(color);
-                let recent_path = path.to_string_lossy().to_string();
-                self.source_path = Some(path);
-                self.config.remember_file(&recent_path);
-                self.pages = pages;
-                self.selected.clear();
-                self.last_selected = None;
-                self.deleted.clear();
-                self.undo_stack.clear();
-                self.textures.clear();
-                self.preview_page = None;
-                self.preview_texture = None;
-                self.status = format!("Analysis complete: {total} pages ({color} Color, {bw} B/W).");
-            }
-            Err(err) => {
-                self.error = Some(format!("{err:#}"));
-                self.status = "Could not open PDF.".into();
+
+        let settings = self.detection;
+        let quality = self.config.detection_quality;
+        std::thread::spawn(move || {
+            let result = pdf::analyze_pdf_with_progress(&path, settings, quality, &cancel, |current, total| {
+                let _ = sender.send(AnalysisMessage::Progress(current, total));
+            }).map_err(|err| format!("{err:#}"));
+            let _ = sender.send(AnalysisMessage::Finished(result));
+        });
+    }
+
+    fn cancel_analysis(&mut self) {
+        self.analysis_cancel.store(true, Ordering::Relaxed);
+        self.status = "Cancelling analysis...".into();
+    }
+
+    fn poll_analysis(&mut self) {
+        while let Ok(message) = self.analysis_receiver.try_recv() {
+            match message {
+                AnalysisMessage::Progress(current, total) => {
+                    self.analysis_progress = Some((current, total));
+                    self.status = format!("Analyzing page {current}/{total}...");
+                }
+                AnalysisMessage::Finished(Ok(pages)) => {
+                    let total = pages.len();
+                    let color = pages.iter().filter(|page| page.is_color).count();
+                    let bw = total.saturating_sub(color);
+                    if let Some(path) = self.source_path.clone() {
+                        let _ = path;
+                    }
+                    self.pages = pages;
+                    self.selected.clear();
+                    self.last_selected = None;
+                    self.deleted.clear();
+                    self.undo_stack.clear();
+                    self.textures.clear();
+                    self.preview_page = None;
+                    self.preview_texture = None;
+                    self.analysis_progress = None;
+                    self.status = format!("Analysis complete: {total} pages ({color} Color, {bw} B/W).");
+                }
+                AnalysisMessage::Finished(Err(message)) => {
+                    self.analysis_progress = None;
+                    if message.contains("cancelled") {
+                        self.status = "Analysis cancelled.".into();
+                    } else {
+                        self.error = Some(message);
+                        self.status = "Could not open PDF.".into();
+                    }
+                }
             }
         }
     }
@@ -821,6 +873,7 @@ impl eframe::App for PdfSplitterApp {
             self.preview_page = self.selected.iter().next().copied();
         }
 
+        self.poll_analysis();
         if let Ok(message) = self.print_receiver.try_recv() {
             self.status = message;
         }
@@ -837,6 +890,9 @@ impl eframe::App for PdfSplitterApp {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Open PDF").clicked() {
                     self.open_dialog();
+                }
+                if self.analysis_progress.is_some() && ui.button("Cancel Analysis").clicked() {
+                    self.cancel_analysis();
                 }
                 if ui.button("Print").clicked() {
                     self.open_print_dialog();
@@ -912,6 +968,10 @@ impl eframe::App for PdfSplitterApp {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(&self.status);
+                if let Some((current, total)) = self.analysis_progress {
+                    let fraction = if total == 0 { 0.0 } else { current as f32 / total as f32 };
+                    ui.add(egui::ProgressBar::new(fraction).text(format!("{current}/{total}")));
+                }
                 if let Some(error) = &self.error {
                     ui.colored_label(egui::Color32::DARK_RED, error);
                 }
