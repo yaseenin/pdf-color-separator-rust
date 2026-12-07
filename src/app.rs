@@ -394,6 +394,19 @@ impl PdfSplitterApp {
                             ui.selectable_value(&mut self.bw_printer, printer.clone(), printer);
                         }
                     });
+                #[cfg(windows)]
+                ui.horizontal(|ui| {
+                    if ui.button("Color printer preferences...").clicked() {
+                        if let Err(err) = print::open_printer_preferences(&self.color_printer) {
+                            self.error = Some(format!("{err:#}"));
+                        }
+                    }
+                    if ui.button("B/W printer preferences...").clicked() {
+                        if let Err(err) = print::open_printer_preferences(&self.bw_printer) {
+                            self.error = Some(format!("{err:#}"));
+                        }
+                    }
+                });
                 ui.add(egui::Slider::new(&mut self.copies, 1..=999).text("Copies"));
                 ui.separator();
                 ui.heading("Paper & orientation");
@@ -460,7 +473,10 @@ impl PdfSplitterApp {
                             ui.selectable_value(&mut self.config.print_dpi, dpi, format!("{dpi} DPI"));
                         }
                     });
-                ui.label("Paper size, orientation and scaling are composed into a vector PDF. CUPS receives duplex, collation, grayscale and DPI options. Windows printto delegates these options to the installed PDF viewer and printer driver.");
+                #[cfg(windows)]
+                ui.label("Windows: use the printer preferences buttons above to set driver defaults. ShellExecute printto does not expose reliable per-job DEVMODE controls, so the Duplex, collation, grayscale and DPI selections below are not forced by this app.");
+                #[cfg(not(windows))]
+                ui.label("Paper size, orientation and scaling are composed into a vector PDF. CUPS receives duplex, collation, grayscale and DPI options.");
                 ui.horizontal(|ui| {
                     if ui.button("Print Now").clicked() {
                         self.start_print();
