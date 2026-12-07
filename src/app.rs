@@ -26,7 +26,7 @@ struct WorkspaceSnapshot {
 
 enum AnalysisMessage {
     Progress(usize, usize),
-    Finished(Result<Vec<PageInfo>, String>),
+    Finished(PathBuf, Result<Vec<PageInfo>, String>),
 }
 
 pub struct PdfSplitterApp {
@@ -147,7 +147,7 @@ impl PdfSplitterApp {
             let result = pdf::analyze_pdf_with_progress(&path, settings, quality, &cancel, |current, total| {
                 let _ = sender.send(AnalysisMessage::Progress(current, total));
             }).map_err(|err| format!("{err:#}"));
-            let _ = sender.send(AnalysisMessage::Finished(result));
+            let _ = sender.send(AnalysisMessage::Finished(path, result));
         });
     }
 
@@ -163,13 +163,12 @@ impl PdfSplitterApp {
                     self.analysis_progress = Some((current, total));
                     self.status = format!("Analyzing page {current}/{total}...");
                 }
-                AnalysisMessage::Finished(Ok(pages)) => {
+                AnalysisMessage::Finished(path, Ok(pages)) => {
                     let total = pages.len();
                     let color = pages.iter().filter(|page| page.is_color).count();
                     let bw = total.saturating_sub(color);
-                    if let Some(path) = self.source_path.clone() {
-                        let _ = path;
-                    }
+                    self.config.remember_file(&path.to_string_lossy());
+                    self.source_path = Some(path);
                     self.pages = pages;
                     self.selected.clear();
                     self.last_selected = None;
@@ -181,7 +180,7 @@ impl PdfSplitterApp {
                     self.analysis_progress = None;
                     self.status = format!("Analysis complete: {total} pages ({color} Color, {bw} B/W).");
                 }
-                AnalysisMessage::Finished(Err(message)) => {
+                AnalysisMessage::Finished(_, Err(message)) => {
                     self.analysis_progress = None;
                     if message.contains("cancelled") {
                         self.status = "Analysis cancelled.".into();
