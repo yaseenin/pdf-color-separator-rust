@@ -87,9 +87,12 @@ impl PdfSplitterApp {
                 self.config.remember_file(&recent_path);
                 self.pages = pages;
                 self.selected.clear();
+                self.last_selected = None;
                 self.deleted.clear();
                 self.undo_stack.clear();
                 self.textures.clear();
+                self.preview_page = None;
+                self.preview_texture = None;
                 self.status = format!("Analysis complete: {total} pages ({color} Color, {bw} B/W).");
             }
             Err(err) => {
