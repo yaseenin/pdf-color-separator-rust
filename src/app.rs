@@ -1,7 +1,7 @@
 use crate::config::AppConfig;
 use crate::detection::DetectionSettings;
 use crate::pdf::{self, PageInfo};
-use crate::pricing::PricingSettings;
+use crate::pricing::{PriceMode, PricingSettings};
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -37,6 +37,14 @@ pub struct PdfSplitterApp {
     binding_type: String,
     zoom_level: String,
     view_mode: String,
+    price_editor_open: bool,
+    edit_mode_name: String,
+    edit_mode: PriceMode,
+    new_mode_name: String,
+    binding_editor_open: bool,
+    binding_edit_type: String,
+    binding_edit_prices: [f64; 5],
+    bill_open: bool,
     status: String,
     error: Option<String>,
 }
@@ -61,6 +69,14 @@ impl Default for PdfSplitterApp {
             binding_type: config.default_binding.clone(),
             zoom_level: config.zoom_level.clone(),
             view_mode: config.view_mode.clone(),
+            price_editor_open: false,
+            edit_mode_name: "Regular Paper".into(),
+            edit_mode: PriceMode::default(),
+            new_mode_name: String::new(),
+            binding_editor_open: false,
+            binding_edit_type: "None".into(),
+            binding_edit_prices: [0.0; 5],
+            bill_open: false,
             config,
             status: "Open a PDF to begin.".into(),
             error: None,
@@ -120,6 +136,121 @@ impl PdfSplitterApp {
         self.config.view_mode = self.view_mode.clone();
         if let Err(err) = self.config.save() {
             self.error = Some(format!("Could not save settings: {err:#}"));
+        }
+    }
+
+    fn open_price_editor(&mut self) {
+        self.edit_mode_name = self.pricing.active_mode.clone();
+        self.edit_mode = self.pricing.modes.get(&self.edit_mode_name).cloned().unwrap_or_default();
+        self.price_editor_open = true;
+    }
+
+    fn open_binding_editor(&mut self) {
+        self.binding_edit_type = self.binding_type.clone();
+        self.binding_edit_prices = self.pricing.binding_prices
+            .get(&self.binding_edit_type).copied().unwrap_or([0.0; 5]);
+        self.binding_editor_open = true;
+    }
+
+    fn show_dialogs(&mut self, ctx: &egui::Context) {
+        if self.price_editor_open {
+            let mut open = true;
+            egui::Window::new("Manage Price Modes").open(&mut open).resizable(false).show(ctx, |ui| {
+                let names: Vec<String> = self.pricing.modes.keys().cloned().collect();
+                egui::ComboBox::from_label("Mode")
+                    .selected_text(&self.edit_mode_name)
+                    .show_ui(ui, |ui| {
+                        for name in &names {
+                            if ui.selectable_label(self.edit_mode_name == *name, name).clicked() {
+                                self.edit_mode_name = name.clone();
+                                self.edit_mode = self.pricing.modes.get(name).cloned().unwrap_or_default();
+                            }
+                        }
+                    });
+                ui.add(egui::Slider::new(&mut self.edit_mode.color_price, 0.0..=500.0).text("Color page ₹"));
+                ui.add(egui::Slider::new(&mut self.edit_mode.bw_price_first_10, 0.0..=100.0).text("B/W first 10 ₹"));
+                ui.add(egui::Slider::new(&mut self.edit_mode.bw_price_after_10, 0.0..=100.0).text("B/W after 10 ₹"));
+                ui.horizontal(|ui| {
+                    if ui.button("Save Mode").clicked() {
+                        self.pricing.modes.insert(self.edit_mode_name.clone(), self.edit_mode.clone());
+                        self.pricing.active_mode = self.edit_mode_name.clone();
+                        self.price_editor_open = false;
+                    }
+                    let built_in = ["Regular Paper", "Specialty Paper", "Photo Paper"];
+                    if !built_in.contains(&self.edit_mode_name.as_str()) && ui.button("Delete Mode").clicked() {
+                        self.pricing.modes.remove(&self.edit_mode_name);
+                        self.pricing.active_mode = "Regular Paper".into();
+                        self.edit_mode_name = self.pricing.active_mode.clone();
+                        self.edit_mode = self.pricing.modes.get(&self.edit_mode_name).cloned().unwrap_or_default();
+                    }
+                    if ui.button("Close").clicked() {
+                        self.price_editor_open = false;
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.text_edit_singleline(&mut self.new_mode_name);
+                    if ui.button("Add Mode").clicked() {
+                        let name = self.new_mode_name.trim().to_string();
+                        if !name.is_empty() && !self.pricing.modes.contains_key(&name) {
+                            self.pricing.modes.insert(name.clone(), self.edit_mode.clone());
+                            self.edit_mode_name = name;
+                            self.pricing.active_mode = self.edit_mode_name.clone();
+                            self.new_mode_name.clear();
+                        }
+                    }
+                });
+            });
+            if !open { self.price_editor_open = false; }
+        }
+
+        if self.binding_editor_open {
+            let mut open = true;
+            egui::Window::new("Binding Settings").open(&mut open).resizable(false).show(ctx, |ui| {
+                let names: Vec<String> = self.pricing.binding_prices.keys().cloned().collect();
+                egui::ComboBox::from_label("Binding type")
+                    .selected_text(&self.binding_edit_type)
+                    .show_ui(ui, |ui| {
+                        for name in &names {
+                            if ui.selectable_label(self.binding_edit_type == *name, name).clicked() {
+                                self.binding_edit_type = name.clone();
+                                self.binding_edit_prices = self.pricing.binding_prices.get(name).copied().unwrap_or([0.0; 5]);
+                            }
+                        }
+                    });
+                for (index, range) in ["1-50 pages", "51-100 pages", "101-150 pages", "151-200 pages", "201-250 pages"].iter().enumerate() {
+                    ui.add(egui::Slider::new(&mut self.binding_edit_prices[index], 0.0..=10000.0).step_by(5.0).text(*range));
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Save Binding").clicked() {
+                        self.pricing.binding_prices.insert(self.binding_edit_type.clone(), self.binding_edit_prices);
+                        self.binding_editor_open = false;
+                    }
+                    if ui.button("Close").clicked() {
+                        self.binding_editor_open = false;
+                    }
+                });
+            });
+            if !open { self.binding_editor_open = false; }
+        }
+
+        if self.bill_open {
+            let mut open = true;
+            egui::Window::new("Detailed Bill Breakdown").open(&mut open).resizable(false).show(ctx, |ui| {
+                let color = self.pages.iter().filter(|p| p.is_color && !self.deleted.contains(&p.source_index)).count();
+                let bw = self.pages.iter().filter(|p| !p.is_color && !self.deleted.contains(&p.source_index)).count();
+                let mode = self.pricing.modes.get(&self.pricing.active_mode).cloned().unwrap_or_default();
+                let bw_first = bw.min(10);
+                let bw_after = bw.saturating_sub(10);
+                let binding = self.pricing.binding_cost(color + bw, &self.binding_type);
+                ui.label(format!("Color pages: {color} × ₹{:.2} = ₹{:.2}", mode.color_price, color as f64 * mode.color_price));
+                ui.label(format!("B/W first 10: {bw_first} × ₹{:.2} = ₹{:.2}", mode.bw_price_first_10, bw_first as f64 * mode.bw_price_first_10));
+                ui.label(format!("B/W after 10: {bw_after} × ₹{:.2} = ₹{:.2}", mode.bw_price_after_10, bw_after as f64 * mode.bw_price_after_10));
+                ui.label(format!("Binding ({}): ₹{binding:.2}", self.binding_type));
+                ui.separator();
+                ui.heading(format!("TOTAL: ₹{:.2}", self.pricing.calculate(color, bw, &self.binding_type)));
+            });
+            if !open { self.bill_open = false; }
         }
     }
 
@@ -581,6 +712,15 @@ impl eframe::App for PdfSplitterApp {
                 if ui.button("Save Both").clicked() {
                     self.save_both();
                 }
+                if ui.button("Manage Prices").clicked() {
+                    self.open_price_editor();
+                }
+                if ui.button("Binding Prices").clicked() {
+                    self.open_binding_editor();
+                }
+                if ui.button("Bill").clicked() {
+                    self.bill_open = true;
+                }
                 egui::ComboBox::from_label("View")
                     .selected_text(&self.view_mode)
                     .show_ui(ui, |ui| {
@@ -717,6 +857,7 @@ impl eframe::App for PdfSplitterApp {
             });
         });
         self.show_preview(ctx);
+        self.show_dialogs(ctx);
     }
 }
 
