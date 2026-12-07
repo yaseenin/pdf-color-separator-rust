@@ -17,17 +17,17 @@ This checklist is based on the original pdf_color_splitter.py (3,622 lines), REA
 ## Milestone 2 — workspace parity
 
 - [ ] Multiple document tabs, close-tab confirmation, CLI/Explorer open-with
-- [ ] Global and workspace drag-and-drop
-- [ ] Page thumbnail cards, zoom levels XS/S/M/L/XL and grid/list view
-- [ ] Full page preview with zoom and previous/next navigation
-- [ ] Multi-select, Ctrl/Shift selection, range parser, select all/deselect all
+- [x] PDF file drag-and-drop; [ ] drag pages between panels
+- [x] Basic page thumbnails; [ ] zoom levels XS/S/M/L/XL and grid/list view
+- [x] Full page preview with zoom and previous/next navigation
+- [x] Multi-select, Ctrl/Shift selection, range parser, select all/deselect all
 - [ ] Drag pages between Color and B/W panels
-- [ ] Move selected/all pages to Color or B/W
-- [ ] Delete selected pages
-- [ ] Rotate selected pages and reset rotation
+- [x] Move selected pages to Color or B/W; [ ] move all pages
+- [x] Delete selected pages
+- [x] Rotate selected pages and reset rotation
 - [ ] Jump to page, sort, swap panels
-- [ ] Undo history and cancelable background analysis
-- [ ] Recent files (last 8) and persisted settings
+- [x] Undo history for page operations; [ ] cancelable background analysis
+- [x] Recent files (last 8) and persisted settings, including migration from the Python v4 JSON layout
 
 ## Milestone 3 — print and pricing parity
 
@@ -37,9 +37,9 @@ This checklist is based on the original pdf_color_splitter.py (3,622 lines), REA
 - [ ] Paper sizes, custom paper dimensions, orientation
 - [ ] Actual Size, Fit to Page, Shrink to Fit, Fill/Crop, Custom %
 - [ ] Print DPI and temporary PDF generation
-- [ ] Price modes: Regular, Specialty, Photo, add/edit/delete custom modes
-- [ ] Color page pricing and B/W first-10/after-10 tiers
-- [ ] Binding type and page-range pricing
+- [x] Regular, Specialty, Photo pricing modes and selector; [ ] add/edit/delete custom modes
+- [x] Color page pricing and B/W first-10/after-10 tiers
+- [x] Binding type and page-range calculation; [ ] editable binding price UI
 - [ ] Binding Settings editor
 - [ ] Detailed bill breakdown and live total
 - [ ] Save/restore settings and config migration
@@ -47,7 +47,7 @@ This checklist is based on the original pdf_color_splitter.py (3,622 lines), REA
 ## Milestone 4 — app integrations and release
 
 - [ ] Open Color/BW/Both in Acrobat
-- [ ] Keyboard shortcuts (Ctrl+O, Ctrl+S, Ctrl+P, Delete, M, Ctrl+Z, F1)
+- [x] Ctrl+O, Ctrl+S, Delete, M, Ctrl+Z, Ctrl+R, Escape, Space, A; [ ] Ctrl+P, Ctrl+W, F1
 - [ ] Help dialog and tooltips
 - [ ] Status bar, page counts, progress and error handling
 - [ ] Empty-state UI
