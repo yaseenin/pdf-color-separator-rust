@@ -21,7 +21,7 @@ pub struct PageInfo {
     pub thumbnail_height: usize,
 }
 
-pub fn analyze_pdf(path: &Path, settings: DetectionSettings) -> Result<Vec<PageInfo>> {
+pub fn analyze_pdf(path: &Path, settings: DetectionSettings, detection_quality: f32) -> Result<Vec<PageInfo>> {
     let bindings = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path("./"))
         .or_else(|_| Pdfium::bind_to_system_library())
         .map_err(|e| anyhow!("Could not load PDFium. Place pdfium.dll beside the app. Details: {e}"))?;
@@ -32,7 +32,7 @@ pub fn analyze_pdf(path: &Path, settings: DetectionSettings) -> Result<Vec<PageI
     let mut result = Vec::with_capacity(document.pages().len());
     for (index, page) in document.pages().iter().enumerate() {
         let detection_image = page
-            .render_with_config(&PdfRenderConfig::new().scale_page_by_factor(0.3))
+            .render_with_config(&PdfRenderConfig::new().scale_page_by_factor(detection_quality.clamp(0.1, 1.0)))
             .with_context(|| format!("Could not render page {}", index + 1))?
             .as_image()
             .context("Could not convert rendered PDF page to image")?
