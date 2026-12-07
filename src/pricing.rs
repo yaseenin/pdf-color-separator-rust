@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PriceMode {
     pub color_price: f64,
     pub bw_price_first_10: f64,
@@ -13,7 +15,8 @@ impl Default for PriceMode {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PricingSettings {
     pub active_mode: String,
     pub modes: BTreeMap<String, PriceMode>,
