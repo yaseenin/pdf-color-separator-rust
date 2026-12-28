@@ -70,15 +70,15 @@ impl UiPalette {
             }
         } else {
             Self {
-                panel: egui::Color32::from_rgb(242, 243, 246),
+                panel: egui::Color32::from_rgb(242, 242, 242),
                 surface: egui::Color32::WHITE,
-                canvas: egui::Color32::from_rgb(224, 227, 232),
+                canvas: egui::Color32::from_rgb(121, 121, 121),
                 border: egui::Color32::from_rgb(208, 212, 219),
                 muted: egui::Color32::from_rgb(105, 112, 122),
-                selection: egui::Color32::from_rgb(212, 229, 250),
-                metric_background: egui::Color32::from_rgb(232, 234, 238),
-                toolbar: egui::Color32::from_rgb(35, 38, 44),
-                detection_toolbar: egui::Color32::from_rgb(240, 241, 244),
+                selection: egui::Color32::from_rgb(204, 224, 255),
+                metric_background: egui::Color32::from_rgb(232, 232, 232),
+                toolbar: egui::Color32::from_rgb(45, 45, 45),
+                detection_toolbar: egui::Color32::from_rgb(240, 240, 240),
             }
         }
     }
@@ -2838,6 +2838,9 @@ impl eframe::App for PdfSplitterApp {
         ctx.style_mut(|style| {
             style.spacing.item_spacing = egui::vec2(8.0, 7.0);
             style.spacing.button_padding = egui::vec2(10.0, 6.0);
+            style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
+            style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.0));
+            style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(10.0));
         });
 
         let close_requested = ctx.input(|input| input.viewport().close_requested());
@@ -3213,329 +3216,16 @@ impl eframe::App for PdfSplitterApp {
 
         let screen_width = ctx.input(|input| input.screen_rect().width());
         let sidebar_width = (screen_width * 0.16).clamp(112.0, 190.0);
-        egui::SidePanel::left("tools-sidebar")
-            .resizable(true)
-            .default_width(sidebar_width)
-            .width_range(105.0..=220.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(palette.panel)
-                    .inner_margin(egui::Margin::symmetric(8, 8)),
-            )
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 3.0);
-                    ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
-                    ui.spacing_mut().interact_size.y = 22.0;
-                    ui.style_mut()
-                        .text_styles
-                        .insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
-                    ui.style_mut()
-                        .text_styles
-                        .insert(egui::TextStyle::Button, egui::FontId::proportional(12.0));
-                    let narrow_sidebar = ui.available_width() < 145.0;
-                    ui.label(
-                        egui::RichText::new("MOVE PAGES")
-                            .size(11.0)
-                            .strong()
-                            .color(palette.muted),
-                    );
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 22.0],
-                            egui::Button::new(
-                                egui::RichText::new(if narrow_sidebar {
-                                    "→ Color"
-                                } else {
-                                    "Move → Color"
-                                })
-                                .color(egui::Color32::WHITE),
-                            )
-                            .fill(egui::Color32::from_rgb(204, 0, 0))
-                            .stroke(egui::Stroke::NONE),
-                        )
-                        .on_hover_text("Move selected pages to the Color panel")
-                        .clicked()
-                    {
-                        self.reclassify_selected(true);
-                    }
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 22.0],
-                            egui::Button::new(
-                                egui::RichText::new(if narrow_sidebar {
-                                    "→ B/W"
-                                } else {
-                                    "Move → B/W"
-                                })
-                                .color(egui::Color32::WHITE),
-                            )
-                            .fill(egui::Color32::from_rgb(20, 115, 230))
-                            .stroke(egui::Stroke::NONE),
-                        )
-                        .on_hover_text("Move selected pages to the B/W panel")
-                        .clicked()
-                    {
-                        self.reclassify_selected(false);
-                    }
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button(if narrow_sidebar {
-                                "All C"
-                            } else {
-                                "All → Color"
-                            })
-                            .on_hover_text("Move all pages to Color")
-                            .clicked()
-                        {
-                            self.move_all_to(true);
-                        }
-                        if ui
-                            .button(if narrow_sidebar {
-                                "All B/W"
-                            } else {
-                                "All → B/W"
-                            })
-                            .on_hover_text("Move all pages to B/W")
-                            .clicked()
-                        {
-                            self.move_all_to(false);
-                        }
-                    });
-
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new("EDIT")
-                            .size(11.0)
-                            .strong()
-                            .color(palette.muted),
-                    );
-                    if ui.button("↩ Undo  Ctrl+Z").clicked() {
-                        self.undo();
-                    }
-                    if ui
-                        .button(if narrow_sidebar {
-                            "🗑 Delete"
-                        } else {
-                            "🗑 Delete Selected"
-                        })
-                        .on_hover_text("Delete selected pages")
-                        .clicked()
-                    {
-                        self.delete_selected();
-                    }
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button(if narrow_sidebar {
-                                "Swap"
-                            } else {
-                                "Swap Panels"
-                            })
-                            .on_hover_text("Swap Color and B/W panels")
-                            .clicked()
-                        {
-                            self.swap_panels();
-                        }
-                        if ui
-                            .button(if narrow_sidebar { "Sort" } else { "Sort Pages" })
-                            .on_hover_text("Sort pages by page number")
-                            .clicked()
-                        {
-                            self.sort_pages();
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button(if narrow_sidebar { "+90°" } else { "↻ +90°" })
-                            .clicked()
-                        {
-                            self.rotate_selected(90);
-                        }
-                        if ui
-                            .button(if narrow_sidebar {
-                                "−90°"
-                            } else {
-                                "↺ −90°"
-                            })
-                            .clicked()
-                        {
-                            self.rotate_selected(-90);
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        if ui.button("180°").clicked() {
-                            self.rotate_selected(180);
-                        }
-                        if ui.button("Reset").clicked() {
-                            self.reset_selected_rotation();
-                        }
-                    });
-                    if ui
-                        .button(if narrow_sidebar {
-                            "Select"
-                        } else {
-                            "Select All"
-                        })
-                        .clicked()
-                    {
-                        self.select_all();
-                    }
-                    if ui
-                        .button(if narrow_sidebar {
-                            "Clear"
-                        } else {
-                            "Clear Selection"
-                        })
-                        .clicked()
-                    {
-                        self.selected.clear();
-                    }
-
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new("JUMP TO PAGE")
-                            .size(11.0)
-                            .strong()
-                            .color(palette.muted),
-                    );
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.jump_input)
-                                .desired_width(55.0)
-                                .hint_text("Page"),
-                        );
-                        if ui.button("Go").clicked() {
-                            self.jump_to_page();
-                        }
-                    });
-
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new("PRINT")
-                            .size(11.0)
-                            .strong()
-                            .color(palette.muted),
-                    );
-                    if ui.button("Color Only").clicked() {
-                        self.print_mode = "Color only".into();
-                        self.open_print_dialog();
-                    }
-                    if ui.button("B/W Only").clicked() {
-                        self.print_mode = "B/W only".into();
-                        self.open_print_dialog();
-                    }
-                    if ui
-                        .button("Print Both")
-                        .on_hover_text("Print both panels (Ctrl+P)")
-                        .clicked()
-                    {
-                        self.print_mode = "Both".into();
-                        self.open_print_dialog();
-                    }
-
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new("PAPER TYPE")
-                            .size(11.0)
-                            .strong()
-                            .color(palette.muted),
-                    );
-                    egui::ComboBox::from_id_salt("paper-type")
-                        .selected_text(&self.pricing.active_mode)
-                        .width(ui.available_width())
-                        .show_ui(ui, |ui| {
-                            for name in self.pricing.modes.keys() {
-                                ui.selectable_value(
-                                    &mut self.pricing.active_mode,
-                                    name.clone(),
-                                    name,
-                                );
-                            }
-                        });
-                    if ui
-                        .button(if narrow_sidebar {
-                            "⚙ Prices"
-                        } else {
-                            "⚙ Manage Price Modes"
-                        })
-                        .on_hover_text("Manage price modes")
-                        .clicked()
-                    {
-                        self.open_price_editor();
-                    }
-
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new("BINDING")
-                            .size(11.0)
-                            .strong()
-                            .color(palette.muted),
-                    );
-                    egui::ComboBox::from_id_salt("binding-type")
-                        .selected_text(&self.binding_type)
-                        .width(ui.available_width())
-                        .show_ui(ui, |ui| {
-                            for name in self.pricing.binding_prices.keys() {
-                                ui.selectable_value(&mut self.binding_type, name.clone(), name);
-                            }
-                        });
-                    if ui
-                        .button(if narrow_sidebar {
-                            "⚙ Prices"
-                        } else {
-                            "⚙ Binding Prices"
-                        })
-                        .on_hover_text("Edit binding prices")
-                        .clicked()
-                    {
-                        self.open_binding_editor();
-                    }
-
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new("OPEN IN VIEWER")
-                            .size(11.0)
-                            .strong()
-                            .color(palette.muted),
-                    );
-                    if ui
-                        .button(if narrow_sidebar {
-                            "📄 Open Both"
-                        } else {
-                            "📄 Open Both PDFs"
-                        })
-                        .clicked()
-                    {
-                        self.open_pages_in_default_viewer(None);
-                    }
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button(if narrow_sidebar {
-                                "Color"
-                            } else {
-                                "Open Color"
-                            })
-                            .clicked()
-                        {
-                            self.open_pages_in_default_viewer(Some(true));
-                        }
-                        if ui
-                            .button(if narrow_sidebar { "B/W" } else { "Open B/W" })
-                            .clicked()
-                        {
-                            self.open_pages_in_default_viewer(Some(false));
-                        }
-                    });
-                    if ui.button("Close PDF").clicked() {
-                        self.request_close_tab(self.active_tab);
-                    }
-                });
-            });
-
         let mut drop_target = None;
         let mut page_action = None;
         let mut range_action = None;
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.canvas)
+                    .inner_margin(egui::Margin::symmetric(2, 0)),
+            )
+            .show(ctx, |ui| {
             if self.pages.is_empty() {
                 ui.vertical_centered(|ui| {
                     ui.add_space(100.0);
@@ -3563,48 +3253,387 @@ impl eframe::App for PdfSplitterApp {
 
             let color_price = self.pricing.calculate(color_count, 0, "None");
             let bw_price = self.pricing.calculate(0, bw_count, "None");
-            ui.columns(2, |columns| {
-                Self::render_page_panel(
-                    ctx,
-                    &mut columns[0],
-                    &self.pages,
-                    &mut self.selected,
-                    &mut self.last_selected[0],
-                    &mut self.textures,
-                    true,
-                    &self.deleted,
-                    &mut self.preview_page,
-                    &self.zoom_level,
-                    &self.view_mode,
-                    &mut self.dragging_page,
-                    &mut drop_target,
-                    &mut page_action,
-                    &mut self.range_input[0],
-                    &mut range_action,
-                    color_price,
-                    self.jump_target,
-                    palette,
+            let content_height = ui.available_height();
+            let total_width = ui.available_width();
+            let center_width = 150.0_f32;
+            let column_gap = 6.0_f32;
+            let panel_width = ((total_width - center_width - column_gap * 2.0) / 2.0).max(120.0);
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(panel_width, content_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        Self::render_page_panel(
+                                            ctx,
+                                            ui,
+                                            &self.pages,
+                                            &mut self.selected,
+                                            &mut self.last_selected[0],
+                                            &mut self.textures,
+                                            true,
+                                            &self.deleted,
+                                            &mut self.preview_page,
+                                            &self.zoom_level,
+                                            &self.view_mode,
+                                            &mut self.dragging_page,
+                                            &mut drop_target,
+                                            &mut page_action,
+                                            &mut self.range_input[0],
+                                            &mut range_action,
+                                            color_price,
+                                            self.jump_target,
+                                            palette,
+                                        );
+                    },
                 );
-                Self::render_page_panel(
-                    ctx,
-                    &mut columns[1],
-                    &self.pages,
-                    &mut self.selected,
-                    &mut self.last_selected[1],
-                    &mut self.textures,
-                    false,
-                    &self.deleted,
-                    &mut self.preview_page,
-                    &self.zoom_level,
-                    &self.view_mode,
-                    &mut self.dragging_page,
-                    &mut drop_target,
-                    &mut page_action,
-                    &mut self.range_input[1],
-                    &mut range_action,
-                    bw_price,
-                    self.jump_target,
-                    palette,
+                ui.add_space(column_gap);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(center_width, content_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        egui::Frame::new()
+                            .fill(palette.panel)
+                            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                            .inner_margin(egui::Margin::symmetric(5, 7))
+                            .show(ui, |ui| {
+                                                egui::ScrollArea::vertical().show(ui, |ui| {
+                                                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 3.0);
+                                                    ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
+                                                    ui.spacing_mut().interact_size.y = 22.0;
+                                                    ui.style_mut()
+                                                        .text_styles
+                                                        .insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
+                                                    ui.style_mut()
+                                                        .text_styles
+                                                        .insert(egui::TextStyle::Button, egui::FontId::proportional(12.0));
+                                                    let narrow_sidebar = ui.available_width() < 145.0;
+                                                    ui.label(
+                                                        egui::RichText::new("MOVE PAGES")
+                                                            .size(11.0)
+                                                            .strong()
+                                                            .color(palette.muted),
+                                                    );
+                                                    if ui
+                                                        .add_sized(
+                                                            [ui.available_width(), 22.0],
+                                                            egui::Button::new(
+                                                                egui::RichText::new(if narrow_sidebar {
+                                                                    "→ Color"
+                                                                } else {
+                                                                    "Move → Color"
+                                                                })
+                                                                .color(egui::Color32::WHITE),
+                                                            )
+                                                            .fill(egui::Color32::from_rgb(204, 0, 0))
+                                                            .stroke(egui::Stroke::NONE),
+                                                        )
+                                                        .on_hover_text("Move selected pages to the Color panel")
+                                                        .clicked()
+                                                    {
+                                                        self.reclassify_selected(true);
+                                                    }
+                                                    if ui
+                                                        .add_sized(
+                                                            [ui.available_width(), 22.0],
+                                                            egui::Button::new(
+                                                                egui::RichText::new(if narrow_sidebar {
+                                                                    "→ B/W"
+                                                                } else {
+                                                                    "Move → B/W"
+                                                                })
+                                                                .color(egui::Color32::WHITE),
+                                                            )
+                                                            .fill(egui::Color32::from_rgb(20, 115, 230))
+                                                            .stroke(egui::Stroke::NONE),
+                                                        )
+                                                        .on_hover_text("Move selected pages to the B/W panel")
+                                                        .clicked()
+                                                    {
+                                                        self.reclassify_selected(false);
+                                                    }
+                                                    ui.horizontal(|ui| {
+                                                        if ui
+                                                            .button(if narrow_sidebar {
+                                                                "All C"
+                                                            } else {
+                                                                "All → Color"
+                                                            })
+                                                            .on_hover_text("Move all pages to Color")
+                                                            .clicked()
+                                                        {
+                                                            self.move_all_to(true);
+                                                        }
+                                                        if ui
+                                                            .button(if narrow_sidebar {
+                                                                "All B/W"
+                                                            } else {
+                                                                "All → B/W"
+                                                            })
+                                                            .on_hover_text("Move all pages to B/W")
+                                                            .clicked()
+                                                        {
+                                                            self.move_all_to(false);
+                                                        }
+                                                    });
+                                
+                                                    ui.separator();
+                                                    ui.label(
+                                                        egui::RichText::new("EDIT")
+                                                            .size(11.0)
+                                                            .strong()
+                                                            .color(palette.muted),
+                                                    );
+                                                    if ui.button("↩ Undo  Ctrl+Z").clicked() {
+                                                        self.undo();
+                                                    }
+                                                    if ui
+                                                        .button(if narrow_sidebar {
+                                                            "🗑 Delete"
+                                                        } else {
+                                                            "🗑 Delete Selected"
+                                                        })
+                                                        .on_hover_text("Delete selected pages")
+                                                        .clicked()
+                                                    {
+                                                        self.delete_selected();
+                                                    }
+                                                    ui.horizontal(|ui| {
+                                                        if ui
+                                                            .button(if narrow_sidebar {
+                                                                "Swap"
+                                                            } else {
+                                                                "Swap Panels"
+                                                            })
+                                                            .on_hover_text("Swap Color and B/W panels")
+                                                            .clicked()
+                                                        {
+                                                            self.swap_panels();
+                                                        }
+                                                        if ui
+                                                            .button(if narrow_sidebar { "Sort" } else { "Sort Pages" })
+                                                            .on_hover_text("Sort pages by page number")
+                                                            .clicked()
+                                                        {
+                                                            self.sort_pages();
+                                                        }
+                                                    });
+                                                    ui.horizontal(|ui| {
+                                                        if ui
+                                                            .button(if narrow_sidebar { "+90°" } else { "↻ +90°" })
+                                                            .clicked()
+                                                        {
+                                                            self.rotate_selected(90);
+                                                        }
+                                                        if ui
+                                                            .button(if narrow_sidebar {
+                                                                "−90°"
+                                                            } else {
+                                                                "↺ −90°"
+                                                            })
+                                                            .clicked()
+                                                        {
+                                                            self.rotate_selected(-90);
+                                                        }
+                                                    });
+                                                    ui.horizontal(|ui| {
+                                                        if ui.button("180°").clicked() {
+                                                            self.rotate_selected(180);
+                                                        }
+                                                        if ui.button("Reset").clicked() {
+                                                            self.reset_selected_rotation();
+                                                        }
+                                                    });
+                                                    if ui
+                                                        .button(if narrow_sidebar {
+                                                            "Select"
+                                                        } else {
+                                                            "Select All"
+                                                        })
+                                                        .clicked()
+                                                    {
+                                                        self.select_all();
+                                                    }
+                                                    if ui
+                                                        .button(if narrow_sidebar {
+                                                            "Clear"
+                                                        } else {
+                                                            "Clear Selection"
+                                                        })
+                                                        .clicked()
+                                                    {
+                                                        self.selected.clear();
+                                                    }
+                                
+                                                    ui.separator();
+                                                    ui.label(
+                                                        egui::RichText::new("JUMP TO PAGE")
+                                                            .size(11.0)
+                                                            .strong()
+                                                            .color(palette.muted),
+                                                    );
+                                                    ui.horizontal(|ui| {
+                                                        ui.add(
+                                                            egui::TextEdit::singleline(&mut self.jump_input)
+                                                                .desired_width(55.0)
+                                                                .hint_text("Page"),
+                                                        );
+                                                        if ui.button("Go").clicked() {
+                                                            self.jump_to_page();
+                                                        }
+                                                    });
+                                
+                                                    ui.separator();
+                                                    ui.label(
+                                                        egui::RichText::new("PRINT")
+                                                            .size(11.0)
+                                                            .strong()
+                                                            .color(palette.muted),
+                                                    );
+                                                    if ui.button("Color Only").clicked() {
+                                                        self.print_mode = "Color only".into();
+                                                        self.open_print_dialog();
+                                                    }
+                                                    if ui.button("B/W Only").clicked() {
+                                                        self.print_mode = "B/W only".into();
+                                                        self.open_print_dialog();
+                                                    }
+                                                    if ui
+                                                        .button("Print Both")
+                                                        .on_hover_text("Print both panels (Ctrl+P)")
+                                                        .clicked()
+                                                    {
+                                                        self.print_mode = "Both".into();
+                                                        self.open_print_dialog();
+                                                    }
+                                
+                                                    ui.separator();
+                                                    ui.label(
+                                                        egui::RichText::new("PAPER TYPE")
+                                                            .size(11.0)
+                                                            .strong()
+                                                            .color(palette.muted),
+                                                    );
+                                                    egui::ComboBox::from_id_salt("paper-type")
+                                                        .selected_text(&self.pricing.active_mode)
+                                                        .width(ui.available_width())
+                                                        .show_ui(ui, |ui| {
+                                                            for name in self.pricing.modes.keys() {
+                                                                ui.selectable_value(
+                                                                    &mut self.pricing.active_mode,
+                                                                    name.clone(),
+                                                                    name,
+                                                                );
+                                                            }
+                                                        });
+                                                    if ui
+                                                        .button(if narrow_sidebar {
+                                                            "⚙ Prices"
+                                                        } else {
+                                                            "⚙ Manage Price Modes"
+                                                        })
+                                                        .on_hover_text("Manage price modes")
+                                                        .clicked()
+                                                    {
+                                                        self.open_price_editor();
+                                                    }
+                                
+                                                    ui.separator();
+                                                    ui.label(
+                                                        egui::RichText::new("BINDING")
+                                                            .size(11.0)
+                                                            .strong()
+                                                            .color(palette.muted),
+                                                    );
+                                                    egui::ComboBox::from_id_salt("binding-type")
+                                                        .selected_text(&self.binding_type)
+                                                        .width(ui.available_width())
+                                                        .show_ui(ui, |ui| {
+                                                            for name in self.pricing.binding_prices.keys() {
+                                                                ui.selectable_value(&mut self.binding_type, name.clone(), name);
+                                                            }
+                                                        });
+                                                    if ui
+                                                        .button(if narrow_sidebar {
+                                                            "⚙ Prices"
+                                                        } else {
+                                                            "⚙ Binding Prices"
+                                                        })
+                                                        .on_hover_text("Edit binding prices")
+                                                        .clicked()
+                                                    {
+                                                        self.open_binding_editor();
+                                                    }
+                                
+                                                    ui.separator();
+                                                    ui.label(
+                                                        egui::RichText::new("OPEN IN VIEWER")
+                                                            .size(11.0)
+                                                            .strong()
+                                                            .color(palette.muted),
+                                                    );
+                                                    if ui
+                                                        .button(if narrow_sidebar {
+                                                            "📄 Open Both"
+                                                        } else {
+                                                            "📄 Open Both PDFs"
+                                                        })
+                                                        .clicked()
+                                                    {
+                                                        self.open_pages_in_default_viewer(None);
+                                                    }
+                                                    ui.horizontal(|ui| {
+                                                        if ui
+                                                            .button(if narrow_sidebar {
+                                                                "Color"
+                                                            } else {
+                                                                "Open Color"
+                                                            })
+                                                            .clicked()
+                                                        {
+                                                            self.open_pages_in_default_viewer(Some(true));
+                                                        }
+                                                        if ui
+                                                            .button(if narrow_sidebar { "B/W" } else { "Open B/W" })
+                                                            .clicked()
+                                                        {
+                                                            self.open_pages_in_default_viewer(Some(false));
+                                                        }
+                                                    });
+                                                    if ui.button("Close PDF").clicked() {
+                                                        self.request_close_tab(self.active_tab);
+                                                    }
+                                                });
+                                            });
+                            });
+                    },
+                );
+                ui.add_space(column_gap);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(panel_width, content_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        Self::render_page_panel(
+                                            ctx,
+                                            ui,
+                                            &self.pages,
+                                            &mut self.selected,
+                                            &mut self.last_selected[1],
+                                            &mut self.textures,
+                                            false,
+                                            &self.deleted,
+                                            &mut self.preview_page,
+                                            &self.zoom_level,
+                                            &self.view_mode,
+                                            &mut self.dragging_page,
+                                            &mut drop_target,
+                                            &mut page_action,
+                                            &mut self.range_input[1],
+                                            &mut range_action,
+                                            bw_price,
+                                            self.jump_target,
+                                            palette,
+                                        );
+                    },
                 );
             });
             self.jump_target = None;
