@@ -3602,7 +3602,6 @@ impl eframe::App for PdfSplitterApp {
                                                     }
                                                 });
                                             });
-                            });
                     },
                 );
                 ui.add_space(column_gap);
