@@ -3254,7 +3254,7 @@ impl eframe::App for PdfSplitterApp {
             let bw_price = self.pricing.calculate(0, bw_count, "None");
             let content_height = ui.available_height();
             let total_width = ui.available_width();
-            let center_width = 184.0_f32;
+            let center_width = 200.0_f32;
             let column_gap = 6.0_f32;
             let panel_width = ((total_width - center_width - column_gap * 2.0) / 2.0).max(120.0);
             ui.horizontal(|ui| {
@@ -3302,7 +3302,9 @@ impl eframe::App for PdfSplitterApp {
                                                     });
                                                 });
                                                 ui.separator();
-                                                egui::ScrollArea::vertical().show(ui, |ui| {
+                                                egui::ScrollArea::vertical()
+                                                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                                                    .show(ui, |ui| {
                                                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
                                                     ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
                                                     ui.spacing_mut().interact_size.y = 28.0;
