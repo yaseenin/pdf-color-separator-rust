@@ -70,11 +70,11 @@ impl UiPalette {
             }
         } else {
             Self {
-                panel: egui::Color32::from_rgb(242, 242, 242),
+                panel: egui::Color32::from_rgb(246, 246, 246),
                 surface: egui::Color32::WHITE,
-                canvas: egui::Color32::from_rgb(121, 121, 121),
-                border: egui::Color32::from_rgb(208, 212, 219),
-                muted: egui::Color32::from_rgb(105, 112, 122),
+                canvas: egui::Color32::from_rgb(235, 235, 235),
+                border: egui::Color32::from_rgb(214, 214, 214),
+                muted: egui::Color32::from_rgb(96, 96, 96),
                 selection: egui::Color32::from_rgb(204, 224, 255),
                 metric_background: egui::Color32::from_rgb(232, 232, 232),
                 toolbar: egui::Color32::from_rgb(45, 45, 45),
@@ -2257,9 +2257,9 @@ impl PdfSplitterApp {
         palette: UiPalette,
     ) {
         let title = if color {
-            "COLOR PAGES"
+            "Color pages"
         } else {
-            "BLACK & WHITE PAGES"
+            "Black & white pages"
         };
         let visible: Vec<&PageInfo> = pages
             .iter()
@@ -2315,7 +2315,7 @@ impl PdfSplitterApp {
                     .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.colored_label(accent, if color { "🎨" } else { "◑" });
+                            ui.colored_label(accent, "●");
                             ui.heading(title);
                             ui.label(format!("{count} pages"));
                             ui.with_layout(
@@ -2836,11 +2836,11 @@ impl eframe::App for PdfSplitterApp {
         visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
         ctx.set_visuals(visuals);
         ctx.style_mut(|style| {
-            style.spacing.item_spacing = egui::vec2(8.0, 7.0);
-            style.spacing.button_padding = egui::vec2(10.0, 6.0);
-            style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
-            style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.0));
-            style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(10.0));
+            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            style.spacing.button_padding = egui::vec2(12.0, 8.0);
+            style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+            style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+            style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
         });
 
         let close_requested = ctx.input(|input| input.viewport().close_requested());
@@ -3041,7 +3041,7 @@ impl eframe::App for PdfSplitterApp {
                     if ui.button("Re-analyze").clicked() {
                         self.reanalyze();
                     }
-                    if self.analysis_progress.is_some() && ui.button("✕ Cancel").clicked() {
+                    if self.analysis_progress.is_some() && ui.button("Cancel analysis").clicked() {
                         self.cancel_analysis();
                     }
                     ui.separator();
@@ -3070,7 +3070,7 @@ impl eframe::App for PdfSplitterApp {
                     if ui.button("Settings").clicked() {
                         self.open_settings();
                     }
-                    let theme_label = if dark_mode { "☀ Light" } else { "☾ Dark" };
+                    let theme_label = if dark_mode { "Light mode" } else { "Dark mode" };
                     if ui
                         .button(theme_label)
                         .on_hover_text("Switch between light and dark appearance")
@@ -3105,7 +3105,7 @@ impl eframe::App for PdfSplitterApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("DETECT:").strong());
+                    ui.label(egui::RichText::new("Detect").strong());
                     for preset in ["Loose", "Normal", "Strict", "Chart"] {
                         if ui.button(preset).clicked() {
                             self.apply_preset(preset);
@@ -3134,7 +3134,7 @@ impl eframe::App for PdfSplitterApp {
                         self.reanalyze();
                     }
                     ui.separator();
-                    ui.label("ZOOM:");
+                    ui.label("Zoom");
                     for level in ["XS", "S", "M", "L", "XL"] {
                         if ui
                             .selectable_label(self.zoom_level == level, level)
@@ -3144,14 +3144,14 @@ impl eframe::App for PdfSplitterApp {
                         }
                     }
                     ui.separator();
-                    ui.label("VIEW:");
+                    ui.label("View");
                     for mode in ["Grid", "List"] {
                         if ui.selectable_label(self.view_mode == mode, mode).clicked() {
                             self.view_mode = mode.into();
                         }
                     }
                     ui.separator();
-                    if ui.button("↩ Undo  Ctrl+Z").clicked() {
+                    if ui.button("Undo  Ctrl+Z").clicked() {
                         self.undo();
                     }
                 });
@@ -3197,7 +3197,7 @@ impl eframe::App for PdfSplitterApp {
                         {
                             self.bill_open = true;
                         }
-                        ui.label("AMOUNT:");
+                        ui.label("Amount");
                         ui.separator();
                         ui.colored_label(
                             egui::Color32::from_rgb(20, 115, 230),
@@ -3253,7 +3253,7 @@ impl eframe::App for PdfSplitterApp {
             let bw_price = self.pricing.calculate(0, bw_count, "None");
             let content_height = ui.available_height();
             let total_width = ui.available_width();
-            let center_width = 150.0_f32;
+            let center_width = 184.0_f32;
             let column_gap = 6.0_f32;
             let panel_width = ((total_width - center_width - column_gap * 2.0) / 2.0).max(120.0);
             ui.horizontal(|ui| {
@@ -3292,21 +3292,28 @@ impl eframe::App for PdfSplitterApp {
                         egui::Frame::new()
                             .fill(palette.panel)
                             .stroke(egui::Stroke::new(1.0_f32, palette.border))
-                            .inner_margin(egui::Margin::symmetric(5, 7))
+                            .inner_margin(egui::Margin::symmetric(8, 8))
                             .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.heading("Tools");
+                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                        ui.label(egui::RichText::new(format!("{} selected", self.selected.len())).weak());
+                                                    });
+                                                });
+                                                ui.separator();
                                                 egui::ScrollArea::vertical().show(ui, |ui| {
-                                                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 3.0);
-                                                    ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
-                                                    ui.spacing_mut().interact_size.y = 22.0;
+                                                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                                                    ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+                                                    ui.spacing_mut().interact_size.y = 28.0;
                                                     ui.style_mut()
                                                         .text_styles
-                                                        .insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
+                                                        .insert(egui::TextStyle::Body, egui::FontId::proportional(13.0));
                                                     ui.style_mut()
                                                         .text_styles
                                                         .insert(egui::TextStyle::Button, egui::FontId::proportional(12.0));
-                                                    let narrow_sidebar = ui.available_width() < 145.0;
+                                                    let narrow_sidebar = ui.available_width() < 176.0;
                                                     ui.label(
-                                                        egui::RichText::new("MOVE PAGES")
+                                                        egui::RichText::new("Move pages")
                                                             .size(11.0)
                                                             .strong()
                                                             .color(palette.muted),
@@ -3376,19 +3383,19 @@ impl eframe::App for PdfSplitterApp {
                                 
                                                     ui.separator();
                                                     ui.label(
-                                                        egui::RichText::new("EDIT")
+                                                        egui::RichText::new("Edit")
                                                             .size(11.0)
                                                             .strong()
                                                             .color(palette.muted),
                                                     );
-                                                    if ui.button("↩ Undo  Ctrl+Z").clicked() {
+                                                    if ui.button("Undo  Ctrl+Z").clicked() {
                                                         self.undo();
                                                     }
                                                     if ui
                                                         .button(if narrow_sidebar {
-                                                            "🗑 Delete"
+                                                            "Delete"
                                                         } else {
-                                                            "🗑 Delete Selected"
+                                                            "Delete selected"
                                                         })
                                                         .on_hover_text("Delete selected pages")
                                                         .clicked()
@@ -3464,7 +3471,7 @@ impl eframe::App for PdfSplitterApp {
                                 
                                                     ui.separator();
                                                     ui.label(
-                                                        egui::RichText::new("JUMP TO PAGE")
+                                                        egui::RichText::new("Jump to page")
                                                             .size(11.0)
                                                             .strong()
                                                             .color(palette.muted),
@@ -3482,7 +3489,7 @@ impl eframe::App for PdfSplitterApp {
                                 
                                                     ui.separator();
                                                     ui.label(
-                                                        egui::RichText::new("PRINT")
+                                                        egui::RichText::new("Print")
                                                             .size(11.0)
                                                             .strong()
                                                             .color(palette.muted),
@@ -3506,7 +3513,7 @@ impl eframe::App for PdfSplitterApp {
                                 
                                                     ui.separator();
                                                     ui.label(
-                                                        egui::RichText::new("PAPER TYPE")
+                                                        egui::RichText::new("Paper type")
                                                             .size(11.0)
                                                             .strong()
                                                             .color(palette.muted),
@@ -3525,9 +3532,9 @@ impl eframe::App for PdfSplitterApp {
                                                         });
                                                     if ui
                                                         .button(if narrow_sidebar {
-                                                            "⚙ Prices"
+                                                            "Prices"
                                                         } else {
-                                                            "⚙ Manage Price Modes"
+                                                            "Manage price modes"
                                                         })
                                                         .on_hover_text("Manage price modes")
                                                         .clicked()
@@ -3537,7 +3544,7 @@ impl eframe::App for PdfSplitterApp {
                                 
                                                     ui.separator();
                                                     ui.label(
-                                                        egui::RichText::new("BINDING")
+                                                        egui::RichText::new("Binding")
                                                             .size(11.0)
                                                             .strong()
                                                             .color(palette.muted),
@@ -3552,9 +3559,9 @@ impl eframe::App for PdfSplitterApp {
                                                         });
                                                     if ui
                                                         .button(if narrow_sidebar {
-                                                            "⚙ Prices"
+                                                            "Prices"
                                                         } else {
-                                                            "⚙ Binding Prices"
+                                                            "Binding prices"
                                                         })
                                                         .on_hover_text("Edit binding prices")
                                                         .clicked()
@@ -3564,16 +3571,16 @@ impl eframe::App for PdfSplitterApp {
                                 
                                                     ui.separator();
                                                     ui.label(
-                                                        egui::RichText::new("OPEN IN VIEWER")
+                                                        egui::RichText::new("Open in viewer")
                                                             .size(11.0)
                                                             .strong()
                                                             .color(palette.muted),
                                                     );
                                                     if ui
                                                         .button(if narrow_sidebar {
-                                                            "📄 Open Both"
+                                                            "Open both"
                                                         } else {
-                                                            "📄 Open Both PDFs"
+                                                            "Open both PDFs"
                                                         })
                                                         .clicked()
                                                     {
