@@ -48,8 +48,12 @@ struct UiPalette {
     surface: egui::Color32,
     canvas: egui::Color32,
     border: egui::Color32,
+    text: egui::Color32,
     muted: egui::Color32,
     selection: egui::Color32,
+    control: egui::Color32,
+    control_hover: egui::Color32,
+    control_active: egui::Color32,
     metric_background: egui::Color32,
     toolbar: egui::Color32,
     detection_toolbar: egui::Color32,
@@ -63,23 +67,31 @@ impl UiPalette {
                 surface: egui::Color32::from_rgb(38, 42, 50),
                 canvas: egui::Color32::from_rgb(23, 26, 32),
                 border: egui::Color32::from_rgb(65, 72, 83),
+                text: egui::Color32::from_rgb(235, 237, 241),
                 muted: egui::Color32::from_rgb(164, 173, 186),
                 selection: egui::Color32::from_rgb(44, 67, 94),
+                control: egui::Color32::from_rgb(48, 52, 60),
+                control_hover: egui::Color32::from_rgb(65, 70, 80),
+                control_active: egui::Color32::from_rgb(75, 82, 94),
                 metric_background: egui::Color32::from_rgb(57, 63, 73),
                 toolbar: egui::Color32::from_rgb(25, 28, 34),
                 detection_toolbar: egui::Color32::from_rgb(38, 42, 50),
             }
         } else {
             Self {
-                panel: egui::Color32::from_rgb(246, 246, 246),
-                surface: egui::Color32::WHITE,
-                canvas: egui::Color32::from_rgb(235, 235, 235),
-                border: egui::Color32::from_rgb(214, 214, 214),
-                muted: egui::Color32::from_rgb(96, 96, 96),
-                selection: egui::Color32::from_rgb(204, 224, 255),
-                metric_background: egui::Color32::from_rgb(232, 232, 232),
-                toolbar: egui::Color32::from_rgb(45, 45, 45),
-                detection_toolbar: egui::Color32::from_rgb(240, 240, 240),
+                panel: egui::Color32::from_rgb(242, 239, 232),
+                surface: egui::Color32::from_rgb(255, 254, 250),
+                canvas: egui::Color32::from_rgb(231, 226, 216),
+                border: egui::Color32::from_rgb(211, 203, 190),
+                text: egui::Color32::from_rgb(39, 38, 35),
+                muted: egui::Color32::from_rgb(102, 97, 88),
+                selection: egui::Color32::from_rgb(218, 232, 249),
+                control: egui::Color32::from_rgb(232, 228, 219),
+                control_hover: egui::Color32::from_rgb(220, 215, 204),
+                control_active: egui::Color32::from_rgb(205, 216, 232),
+                metric_background: egui::Color32::from_rgb(238, 233, 223),
+                toolbar: egui::Color32::from_rgb(35, 38, 43),
+                detection_toolbar: egui::Color32::from_rgb(237, 233, 224),
             }
         }
     }
@@ -2832,6 +2844,16 @@ impl eframe::App for PdfSplitterApp {
         visuals.extreme_bg_color = palette.canvas;
         visuals.faint_bg_color = palette.panel;
         visuals.selection.bg_fill = palette.selection;
+        visuals.override_text_color = Some(palette.text);
+        visuals.weak_text_color = palette.muted;
+        visuals.window_stroke = egui::Stroke::new(1.0, palette.border);
+        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, palette.text);
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, palette.text);
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, palette.text);
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, palette.text);
+        visuals.widgets.inactive.bg_fill = palette.control;
+        visuals.widgets.hovered.bg_fill = palette.control_hover;
+        visuals.widgets.active.bg_fill = palette.control_active;
         visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
         visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(6);
         visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
@@ -3007,9 +3029,9 @@ impl eframe::App for PdfSplitterApp {
             .show(ctx, |ui| {
                 let visuals = ui.visuals_mut();
                 visuals.override_text_color = Some(egui::Color32::WHITE);
-                visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(48, 52, 60);
-                visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(65, 70, 80);
-                visuals.widgets.active.bg_fill = egui::Color32::from_rgb(75, 82, 94);
+                visuals.widgets.inactive.bg_fill = palette.control;
+                visuals.widgets.hovered.bg_fill = palette.control_hover;
+                visuals.widgets.active.bg_fill = palette.control_active;
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
                         egui::Color32::WHITE,
