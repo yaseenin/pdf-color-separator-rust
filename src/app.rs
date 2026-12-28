@@ -3214,8 +3214,6 @@ impl eframe::App for PdfSplitterApp {
                 });
             });
 
-        let screen_width = ctx.input(|input| input.screen_rect().width());
-        let sidebar_width = (screen_width * 0.16).clamp(112.0, 190.0);
         let mut drop_target = None;
         let mut page_action = None;
         let mut range_action = None;
