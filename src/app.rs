@@ -3312,7 +3312,7 @@ impl eframe::App for PdfSplitterApp {
                                                     ui.style_mut()
                                                         .text_styles
                                                         .insert(egui::TextStyle::Button, egui::FontId::proportional(12.0));
-                                                    let narrow_sidebar = ui.available_width() < 176.0;
+                                                    let narrow_sidebar = ui.available_width() < 160.0;
                                                     ui.label(
                                                         egui::RichText::new("Move pages")
                                                             .size(11.0)
