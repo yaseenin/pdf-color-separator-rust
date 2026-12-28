@@ -41,6 +41,7 @@ struct SettingsSnapshot {
     binding_type: String,
 }
 
+// UI design guidance adapted from Unslop by Damir Sokolovsky (CC BY 4.0): https://github.com/heydamir/unslop
 #[derive(Clone, Copy)]
 struct UiPalette {
     panel: egui::Color32,
