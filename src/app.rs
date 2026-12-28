@@ -2845,12 +2845,11 @@ impl eframe::App for PdfSplitterApp {
         visuals.faint_bg_color = palette.panel;
         visuals.selection.bg_fill = palette.selection;
         visuals.override_text_color = Some(palette.text);
-        visuals.weak_text_color = palette.muted;
-        visuals.window_stroke = egui::Stroke::new(1.0, palette.border);
-        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, palette.text);
-        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, palette.text);
-        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, palette.text);
-        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, palette.text);
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, palette.border);
+        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, palette.text);
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, palette.text);
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, palette.text);
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, palette.text);
         visuals.widgets.inactive.bg_fill = palette.control;
         visuals.widgets.hovered.bg_fill = palette.control_hover;
         visuals.widgets.active.bg_fill = palette.control_active;
